@@ -16,6 +16,10 @@ import time
 import uuid
 from pathlib import Path
 
+_LIB_PARENT = str(Path(__file__).resolve().parent.parent)
+if _LIB_PARENT not in sys.path:
+    sys.path.insert(0, _LIB_PARENT)
+
 from devloops_lib.proc_util import terminate_process_tree
 
 SIDECAR_IO_WAIT_SECONDS = 0.5
@@ -32,7 +36,52 @@ def _sidecar(lock_file: Path) -> Path:
     return lock_file.with_name(f"{lock_file.name}.heartbeat")
 
 
+<<<<<<< Updated upstream
 def write_sidecar(lock_file: Path, pid: int, token: str) -> Path:
+=======
+def resolve_parent_pid(explicit: int | None = None) -> int | None:
+    """Resolve the long-lived parent PID for the heartbeat to watch.
+
+    - Explicit ``explicit`` (e.g. ``--pid``) wins when positive.
+    - ``DEVLOOPS_SESSION_HOLDER_PID`` wins next when set and positive.
+    - On Linux (``/proc``), walk up from ``os.getppid()``, skipping transient
+      shells (``-c``, ``-lc``, ``/c``, etc.) and return the first non-transient
+      ancestor with ``pid > 1``.
+    - Returns ``None`` (no parent watch) on Windows, when ``/proc`` is
+      unavailable, or when no ancestor with ``pid > 1`` can be determined.
+    """
+    if explicit is not None:
+        return explicit if explicit > 0 else None
+    env = os.environ.get("DEVLOOPS_SESSION_HOLDER_PID", "").strip()
+    if env:
+        try:
+            val = int(env)
+            return val if val > 0 else None
+        except ValueError:
+            pass
+    if sys.platform == "win32":
+        return None
+    ppid = os.getppid()
+    if ppid <= 1:
+        return None
+    from devloops_lib import sessions
+
+    pid = ppid
+    for _ in range(40):
+        if pid <= 1:
+            return None
+        info = sessions._process_info(pid)
+        if info is None:
+            return None
+        if sessions._is_transient_shell(info):
+            pid = info.ppid
+            continue
+        return pid
+    return None
+
+
+def write_sidecar(lock_file: Path, pid: int, token: str, parent_pid: int | None = None) -> Path:
+>>>>>>> Stashed changes
     path = _sidecar(lock_file)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
@@ -104,6 +153,10 @@ def stop_heartbeat(lock_file: Path, *, wait_seconds: float = 10.0) -> None:
 def start_detached(lock_file: Path, token: str) -> None:
     lock_file = lock_file.resolve()
     stop_heartbeat(lock_file)
+<<<<<<< Updated upstream
+=======
+    watch_pid = parent_pid if (parent_pid is not None and parent_pid > 0) else None
+>>>>>>> Stashed changes
     script = Path(__file__).resolve()
     popen_kw: dict = {
         "cwd": tempfile.gettempdir(),
@@ -115,11 +168,19 @@ def start_detached(lock_file: Path, token: str) -> None:
         popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         popen_kw["start_new_session"] = True
+<<<<<<< Updated upstream
     proc = subprocess.Popen(
         [sys.executable, str(script), "--lock-file", str(lock_file), "--token", token],
         **popen_kw,
     )
     write_sidecar(lock_file, proc.pid, token)
+=======
+    cmd = [sys.executable, str(script), "--lock-file", str(lock_file), "--token", token]
+    if watch_pid is not None:
+        cmd.extend(["--parent-pid", str(watch_pid)])
+    proc = subprocess.Popen(cmd, **popen_kw)
+    write_sidecar(lock_file, proc.pid, token, parent_pid=watch_pid)
+>>>>>>> Stashed changes
 
 
 def _run(lock_file: Path, token: str) -> int:
