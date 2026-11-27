@@ -30,6 +30,8 @@ status values:
                round limit of 5 is reached. Only the owner removing the label
                resumes review, and the round count then restarts at 1; a bare
                owner comment does not end an escalation (issue #70).
+  blocked    - open forge blocker link (issue #68); parked until blockers close.
+               No review comment while blocked.
   wait-owner - needs-owner ask (label or real ask marker) with no owner answer.
 
 No status skips review (issue #81): every reviewable PR gets a full review at
@@ -296,6 +298,8 @@ def classify(
     repo_has_ci: bool = True,
     stalled: list[str] | None = None,
     needs_owner: bool = False,
+    open_blocker_numbers: list[int] | None = None,
+    forge_error: str | None = None,
 ) -> tuple[str, str, int]:
     """Return (status, one-line reason, priority). Lower priority number is handled first."""
     ci_applies = is_dev_base(base, config=config)
@@ -306,6 +310,15 @@ def classify(
     # Issue #67: a parked needs-owner ask gets no work from any loop.
     if needs_owner:
         return "wait-owner", "needs-owner ask awaiting owner answer", 9
+
+    # Fail closed (#68 G1.2): cannot read blockers → park, never "no blockers".
+    if forge_error:
+        return "blocked", f"forge unavailable for blocker check: {forge_error}", 9
+
+    # Issue #68 / overlap: open-blocker parks before merge-conflict and verdicts.
+    blockers = sorted({int(n) for n in (open_blocker_numbers or [])})
+    if blockers:
+        return "blocked", f"open blocker #{', #'.join(str(n) for n in blockers)}", 9
 
     if mergeable == "CONFLICTING":
         return "wait-worker", "merge conflict; worker must rebase", 9
@@ -423,7 +436,7 @@ def summarize(
 ) -> dict:
     pr = json.loads(
         gh("pr", "view", str(number), "--json",
-           "number,title,url,headRefName,headRefOid,baseRefName,isDraft,mergeable,createdAt,"
+           "number,title,body,url,headRefName,headRefOid,baseRefName,isDraft,mergeable,createdAt,"
            "statusCheckRollup,comments,labels,files")
     )
     cfg = config or load_config()
@@ -496,6 +509,17 @@ def summarize(
     parked = contract.needs_owner_parked(
         comments, me, labeled=contract.NEEDS_OWNER in labels,
     )
+    open_blocker_nums: list[int] = []
+    forge_error: str | None = None
+    if not parked:
+        try:
+            from devloops_lib.forge.detect import get_forge
+
+            forge_obj = get_forge(cfg, state=state)
+            pr_text = f"{pr.get('title') or ''} {pr.get('body') or ''}"
+            open_blocker_nums = contract.pr_open_blockers(forge_obj, pr_text)
+        except Exception as exc:
+            forge_error = str(exc) or exc.__class__.__name__
 
     status, reason, priority = classify(
         mergeable=pr.get("mergeable"),
@@ -519,6 +543,8 @@ def summarize(
         repo_has_ci=repo_has_ci,
         stalled=stalled,
         needs_owner=parked,
+        open_blocker_numbers=open_blocker_nums,
+        forge_error=forge_error,
     )
     # Loop-skill PRs keep their normal status; own_skill only drives needsHuman below.
     needs_at_head = next((m for m in reversed(needs) if m.get("head") == head), None)

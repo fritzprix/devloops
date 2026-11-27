@@ -95,6 +95,20 @@ class SelectNextActionTest(unittest.TestCase):
         )
         self.assertEqual(pr_status.select_next_action(**everything), "none")
 
+
+    def test_open_blockers_wait_blocker(self):
+        self.assertEqual(self.action(open_blockers=True), "wait-blocker")
+
+    def test_needs_owner_outranks_open_blockers(self):
+        self.assertEqual(self.action(needs_owner=True, open_blockers=True, failing=["CI"]), "none")
+
+    def test_rebase_after_blockers(self):
+        self.assertEqual(self.action(rebase_after_blockers=True), "rebase")
+
+    def test_open_blockers_outrank_rebase(self):
+        self.assertEqual(self.action(open_blockers=True, rebase_after_blockers=True), "wait-blocker")
+
+
     def test_needs_owner_defaults_to_false(self):
         # Callers that do not pass needs_owner keep their previous behaviour.
         self.assertEqual(self.action(conflicting=True), "resolve-conflict")
@@ -327,6 +341,42 @@ class QaStateTest(unittest.TestCase):
             qa=qa, has_comments=False, failing=[], pending=[],
         )
         self.assertEqual(action, "address-gatekeeper")
+
+
+class SummarizePrFailClosedTest(unittest.TestCase):
+    def test_blocker_forge_error_fails_closed_to_wait_blocker(self):
+        # G2.1: forge error while reading blockers in summarize_pr must park as wait-blocker.
+        import json
+        from unittest import mock
+
+        pr_payload = {
+            "number": 99,
+            "title": "feat: example (Fixes #10)",
+            "body": "Fixes #10",
+            "url": "https://example.invalid/pr/99",
+            "headRefName": "feat/example-10",
+            "headRefOid": "sha1",
+            "baseRefName": "main",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "reviewDecision": "",
+            "statusCheckRollup": [],
+            "comments": [],
+            "labels": [],
+        }
+
+        def fake_gh(*args, **kwargs):
+            if args and args[0] == "api":
+                return json.dumps({"data": {}})
+            return json.dumps(pr_payload)
+
+        with mock.patch.object(pr_status, "gh", side_effect=fake_gh), \
+             mock.patch.object(pr_status, "duplicate_commits", return_value=[]), \
+             mock.patch.object(pr_status, "parent_pr_merged", return_value=None), \
+             mock.patch("devloops_lib.forge.detect.get_forge", side_effect=RuntimeError("forge unavailable")):
+            summary = pr_status.summarize(99, "owner", "repo", "me", default_base="main", merged_prs=[])
+        self.assertEqual(summary["nextAction"], "wait-blocker")
 
 
 if __name__ == "__main__":
