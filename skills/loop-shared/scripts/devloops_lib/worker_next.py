@@ -2,7 +2,7 @@
 """Print the next item this worker should do, as one JSON object.
 
 1. The oldest open PR of mine whose action (`pr_state.py`) is a worker action
-   (`fix-ci`, `address-gatekeeper`, `resolve-conflict`) and that no other
+   (`fix-ci`, `address-gatekeeper`, `resolve-conflict`, `rebase`) and that no other
    worker claimed: `{"kind": "pr", "number": N, "action": "...", ...}`.
 2. Else the first free `approved` issue (`issue_candidates.py`):
    `{"kind": "issue", "number": N, "ownerAnswer": ...}`.

@@ -8,16 +8,21 @@ Rules, in this order:
 3. An open blocker of a closing issue parks the PR (`blocked`).
 4. `needs-owner` without an owner answer parks the PR (`wait-owner`).
 5. A merge conflict goes to the worker (`resolve-conflict`).
-6. A `changes-requested` verdict at the head goes to the worker
+6. Every blocked-by link of a closing issue is closed and the newest `clean`
+   marker is at the head: the worker rebases onto the base and pushes
+   (`rebase`, #68). An open blocker still parks the PR (`blocked`) and
+   `needs-owner` still wins, so a parked PR resumes when its blocker closes
+   or the owner answers.
+7. A `changes-requested` verdict at the head goes to the worker
    (`address-gatekeeper`) until the PR has the `worker:done` label.
-7. Pending CI waits (`wait-ci`). A required check with no green result is pending.
-8. When the PR has an update after the last gatekeeper verdict, the gatekeeper
+8. Pending CI waits (`wait-ci`). A required check with no green result is pending.
+9. When the PR has an update after the last gatekeeper verdict, the gatekeeper
    reviews it. An update is a new head commit, an owner comment, `worker:done`,
    or green CI after a `clean` verdict (the gatekeeper can approve only then).
    When the worker declined the same `G` item twice, the gatekeeper escalates.
-9. An `approve` verdict at the head with green CI and no `needs-owner` label
+10. An `approve` verdict at the head with green CI and no `needs-owner` label
    goes to the gatekeeper (`merge`). `merge.py` merges at that head only.
-10. Without an update, `clean` waits for CI and `escalate` waits for the owner.
+11. Without an update, `clean` waits for CI and `escalate` waits for the owner.
 
 `action` (each action belongs to one loop at most, so no PR goes to both):
   review              gatekeeper  Not reviewed yet, or an update after the last verdict.
@@ -26,6 +31,8 @@ Rules, in this order:
   address-gatekeeper  worker      `changes-requested` at the head, without `worker:done`.
   resolve-conflict    worker      The PR has a merge conflict.
   fix-ci              worker      A CI check failed on the head.
+  rebase              worker      Every blocked-by link of a closing issue is
+                                  closed and the `clean` marker is at the head.
   wait-ci             -           CI runs on the head, or the last verdict is `clean`.
   wait-owner          -           `needs-owner` without an owner answer, or an `escalate` verdict.
   blocked             -           A closing issue has an open blocker.
@@ -47,11 +54,11 @@ import sys
 
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import CI_FAILURE, CI_PENDING, CiSummary, PrComment, PullRequest
-from devloops_lib.issue_deps import pr_open_blockers
+from devloops_lib.issue_deps import pr_blockers
 from devloops_lib.markers import NEEDS_OWNER_LABEL, WORKER_DONE_LABEL, owner_answer, owner_comments, parse_markers
 
 GATEKEEPER_ACTIONS = frozenset({"review", "escalate", "merge"})
-WORKER_ACTIONS = frozenset({"address-gatekeeper", "resolve-conflict", "fix-ci"})
+WORKER_ACTIONS = frozenset({"address-gatekeeper", "resolve-conflict", "fix-ci", "rebase"})
 DECLINED_ITEM = re.compile(r"\*\*(G\d+\.\d+)\*\*[^\n]*?\bdeclined\b", re.I)
 
 
@@ -64,10 +71,23 @@ def declined_twice(bodies: list[str]) -> list[str]:
     return sorted(item for item, n in counts.items() if n >= 2)
 
 
+def clean_at_head(verdicts: list[dict], head: str) -> bool:
+    """True when the newest `clean` marker is for `head` and no verdict came after it."""
+    clean = next((v for v in reversed(verdicts) if v["verdict"] == "clean"), None)
+    if clean is None or clean.get("head") != head:
+        return False
+    return not any(v["createdAt"] > clean["createdAt"] for v in verdicts)
+
+
 def decide(
-    pr: PullRequest, comments: list[PrComment], ci: CiSummary, me: str, open_blockers: list[int]
+    pr: PullRequest, comments: list[PrComment], ci: CiSummary, me: str, open_blockers: list[int],
+    blockers: list[int] | None = None,
 ) -> tuple[str, str]:
-    """Return (action, reason) for one PR. See the module docstring."""
+    """Return (action, reason) for one PR. See the module docstring.
+
+    `open_blockers` are the open blocked-by links of the closing issues; `blockers`
+    are all of them, open and closed (#68).
+    """
     labels = set(pr.labels)
     verdicts, worker = parse_markers(comments, me)
     last = verdicts[-1] if verdicts else None
@@ -83,6 +103,8 @@ def decide(
         return "wait-owner", f"{NEEDS_OWNER_LABEL}; the owner answers first"
     if pr.mergeable is False:
         return "resolve-conflict", "merge conflict"
+    if blockers and not open_blockers and clean_at_head(verdicts, head):
+        return "rebase", f"blocker #{', #'.join(map(str, blockers))} closed; rebase onto the base"
     done = WORKER_DONE_LABEL in labels
     if last is not None and last["verdict"] == "changes-requested" and last.get("head") == head and not done:
         return "address-gatekeeper", "changes requested; the worker answers"
@@ -118,10 +140,11 @@ def summarize(forge: Forge, number: int, me: str, required_checks: list[str]) ->
         pr = forge.get_pr(number)
         comments = forge.list_comments(number)
         ci = forge.ci_status(pr, required_checks=required_checks)
-        blockers = pr_open_blockers(forge, pr)
+        links = pr_blockers(forge, pr)
     except (ForgeError, ValueError) as e:
         return {"number": number, "action": "error", "reason": str(e)}
-    action, reason = decide(pr, comments, ci, me, blockers)
+    open_blockers = [b.number for b in links if b.state == "open"]
+    action, reason = decide(pr, comments, ci, me, open_blockers, [b.number for b in links])
     verdicts, _ = parse_markers(comments, me)
     escalated = max((v["createdAt"] for v in verdicts if v["verdict"] == "escalate"), default="")
     reviewed = [v for v in verdicts if v["verdict"] != "escalate"]

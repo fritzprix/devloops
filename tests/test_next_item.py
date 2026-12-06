@@ -36,6 +36,10 @@ class WorkerNextTest(StateDirCase):
                                                       "blocked", "draft"), 1)]
         self.assertEqual(worker_next.next_item("worker", self.forge, entries)["number"], 5)
 
+    def test_rebase_after_a_blocker_closed_is_worker_work(self):
+        item = worker_next.next_item("worker", self.forge, [entry(6, "rebase")])
+        self.assertEqual((item["kind"], item["number"], item["action"]), ("pr", 6, "rebase"))
+
     def test_pr_claimed_by_another_worker_is_skipped(self):
         with patch.object(worker_next.worker_claims, "load_claims", return_value={"pr:4": {"worker": "w2"}}):
             item = worker_next.next_item("worker", self.forge, [entry(4, "fix-ci")])

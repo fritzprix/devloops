@@ -4,6 +4,8 @@
 - `closing_refs(pr)`: issues a PR closes (`Fixes #N` keywords in the title or
   body, plus the issue number at the end of the branch name, `<type>/<slug>-<n>`).
 - `open_blockers(forge, n)`: open blocker numbers of issue `n`.
+- `pr_blockers(forge, pr)`: every blocked-by link of the issues the PR closes,
+  open and closed (issue #68).
 - `pr_open_blockers(forge, pr)`: open blockers of the issues the PR closes by keyword.
 
 A missing item is an error (ForgeError), never an empty list. GitHub accepts
@@ -20,7 +22,7 @@ import re
 import sys
 
 from devloops_lib.forge.base import Forge
-from devloops_lib.forge.models import PullRequest
+from devloops_lib.forge.models import Blocker, PullRequest
 
 CLOSING_PATTERN = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
 # The branch name ends with the issue number: `fix/stale-claim-7`, `feat/merge-gate-112`.
@@ -46,11 +48,22 @@ def open_blockers(forge: Forge, number: int) -> list[int]:
     return sorted(b.number for b in forge.blocked_by(number) if b.state == "open")
 
 
-def pr_open_blockers(forge: Forge, pr: PullRequest) -> list[int]:
-    found: set[int] = set()
+def pr_blockers(forge: Forge, pr: PullRequest) -> list[Blocker]:
+    """Every blocked-by link of the issues `pr` closes, open and closed (issue #68).
+
+    Dependency links live on issues, so a PR's blockers are the links of the issues
+    it closes. Closed links are kept: they are what tells the worker that a parked
+    PR is due for a rebase.
+    """
+    found: dict[int, Blocker] = {}
     for issue in closing_keyword_refs(pr):
-        found.update(open_blockers(forge, issue))
-    return sorted(found)
+        for blocker in forge.blocked_by(issue):
+            found.setdefault(blocker.number, blocker)
+    return sorted(found.values(), key=lambda b: b.number)
+
+
+def pr_open_blockers(forge: Forge, pr: PullRequest) -> list[int]:
+    return sorted(b.number for b in pr_blockers(forge, pr) if b.state == "open")
 
 
 def main(argv: list[str] | None = None, forge: Forge | None = None) -> int:

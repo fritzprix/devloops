@@ -39,6 +39,12 @@ class BlockersTest(unittest.TestCase):
         self.forge.blockers[1] = [Blocker(2, "open")]
         self.assertEqual(issue_deps.pr_open_blockers(self.forge, self.forge.get_pr(7)), [2])
 
+    def test_pr_blockers_keep_closed_links(self):
+        self.forge.blockers[1] = [Blocker(3, "closed"), Blocker(2, "open")]
+        pr = self.forge.get_pr(7)
+        self.assertEqual([b.number for b in issue_deps.pr_blockers(self.forge, pr)], [2, 3])
+        self.assertEqual(issue_deps.pr_open_blockers(self.forge, pr), [2])
+
     def test_forge_errors_are_raised_not_empty(self):
         class Broken(LoopForge):
             def blocked_by(self, number):

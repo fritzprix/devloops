@@ -9,15 +9,16 @@ only runs where every job was skipped.
 import unittest
 
 from devloops_lib import pr_state
-from tests.loop_fakes import ME, OLD, LoopForge, comment, make_pr, marked, response, rollup, verdict
+from tests.loop_fakes import ME, OLD, LoopForge, comment, make_issue, make_pr, marked, response, rollup, verdict
 
 T0, T1, T2, T3 = ("2026-11-29T10:00:00Z", "2026-11-29T10:30:00Z", "2026-11-29T11:00:00Z", "2026-11-29T12:00:00Z")
 
 
-def decide(comments=(), checks="green", labels=(), blockers=(), required=(), **pr_args):
+def decide(comments=(), checks="green", labels=(), blockers=(), all_blockers=None, required=(), **pr_args):
     pr = make_pr(labels=labels, checks=rollup(checks) if isinstance(checks, str) else checks, **pr_args)
     forge = LoopForge([pr])
-    return pr_state.decide(pr, list(comments), forge.ci_status(pr, required_checks=required), ME, list(blockers))[0]
+    return pr_state.decide(pr, list(comments), forge.ci_status(pr, required_checks=required), ME, list(blockers),
+                           None if all_blockers is None else list(all_blockers))[0]
 
 
 class UpdateRuleTest(unittest.TestCase):
@@ -222,6 +223,52 @@ class QueueTest(unittest.TestCase):
         forge = LoopForge([make_pr(body="Fixes #5")])
         forge.add_blocker(5, 9)
         self.assertEqual(pr_state.summarize(forge, 7, ME, [])["action"], "blocked")
+
+    def test_a_closed_blocker_of_a_closing_issue_rebases_the_pr(self):
+        forge = LoopForge([make_pr(body="Fixes #5")], [make_issue(5), make_issue(9, state="closed")])
+        forge.add_blocker(5, 9)
+        forge.comments[7] = [verdict(T0, "clean")]
+        self.assertEqual(pr_state.summarize(forge, 7, ME, [])["action"], "rebase")
+
+    def test_a_closed_blocker_without_a_clean_at_head_is_not_rebase(self):
+        forge = LoopForge([make_pr(body="Fixes #5")], [make_issue(5), make_issue(9, state="closed")])
+        forge.add_blocker(5, 9)
+        self.assertEqual(pr_state.summarize(forge, 7, ME, [])["action"], "review")
+
+
+class RebaseAfterBlockersTest(unittest.TestCase):
+    """Issue #68: the exit of a parked PR. When every blocked-by link of a closing
+    issue is closed and the newest `clean` marker is still at the head, the worker
+    rebases onto the base. No loop else acts on it."""
+
+    def test_rebase_when_every_blocker_closed_at_the_clean_head(self):
+        self.assertEqual(decide([verdict(T0, "clean")], all_blockers=[9]), "rebase")
+
+    def test_an_open_blocker_still_parks(self):
+        self.assertEqual(decide([verdict(T0, "clean")], blockers=[9], all_blockers=[9]), "blocked")
+
+    def test_no_link_never_rebases(self):
+        self.assertEqual(decide([verdict(T0, "clean")]), "review")
+
+    def test_a_clean_marker_at_an_old_head_is_not_rebase(self):
+        self.assertEqual(decide([verdict(T0, "clean", OLD)], all_blockers=[9]), "review")
+
+    def test_a_verdict_after_the_clean_is_not_rebase(self):
+        comments = [verdict(T0, "clean"), verdict(T1, "changes-requested")]
+        self.assertEqual(decide(comments, all_blockers=[9]), "address-gatekeeper")
+
+    def test_needs_owner_parks_over_rebase(self):
+        self.assertEqual(decide([verdict(T0, "clean")], labels=["needs-owner"], all_blockers=[9]), "wait-owner")
+
+    def test_failing_ci_still_goes_first(self):
+        self.assertEqual(decide([verdict(T0, "clean")], "failed", all_blockers=[9]), "fix-ci")
+
+    def test_a_conflict_is_resolved_before_the_rebase(self):
+        self.assertEqual(decide([verdict(T0, "clean")], mergeable=False, all_blockers=[9]), "resolve-conflict")
+
+    def test_rebase_belongs_to_the_worker_only(self):
+        self.assertIn("rebase", pr_state.WORKER_ACTIONS)
+        self.assertNotIn("rebase", pr_state.GATEKEEPER_ACTIONS)
 
 
 if __name__ == "__main__":
