@@ -514,7 +514,11 @@ class DeadLeaseClaimsDoNotResurrectTest(StateDirCase):
 
         other = lease.acquire(session("other"), requested="worker-2")
         self.assertIsNone(worker_claims.claim(other.worker, "issue:5", token=other.token))
-        before = worker_slots.load_records()["worker"]
+        # The dead run's heartbeat process can still clear its own fields.
+        def without_heartbeat(record):
+            return {k: v for k, v in record.items() if k not in ("heartbeatPid", "heartbeatStart")}
+
+        before = without_heartbeat(worker_slots.load_records()["worker"])
 
         self.assertFalse(worker_slots.renew_lease("worker", first.token))
         self.assertFalse(lease.is_held_by("worker", first.token))
@@ -526,7 +530,7 @@ class DeadLeaseClaimsDoNotResurrectTest(StateDirCase):
         ):
             with self.assertRaises(worker_state.LeaseLost):
                 write()
-        self.assertEqual(worker_slots.load_records()["worker"], before)
+        self.assertEqual(without_heartbeat(worker_slots.load_records()["worker"]), before)
         self.assertEqual(worker_claims.load_claims()["issue:5"]["worker"], other.worker)
 
     def test_current_work_claim_survives_slot_takeover(self):
