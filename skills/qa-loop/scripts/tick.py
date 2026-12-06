@@ -8,8 +8,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-# The skill ships its own copy of devloops_lib next to this script.
-_script_dir = Path(__file__).resolve().parent
+# devloops_lib lives in the loop-shared skill next to this skill.
+_script_dir = Path(__file__).resolve().parents[2] / "loop-shared" / "scripts"
 if str(_script_dir) not in sys.path:
     sys.path.insert(0, str(_script_dir))
 

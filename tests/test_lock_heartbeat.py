@@ -46,7 +46,7 @@ class LockHeartbeatTest(unittest.TestCase):
         }
         self.env.update({
             "LOOP_STATE_DIR": str(self.loop_dir),
-            "PYTHONPATH": str(REPO_ROOT),
+            "PYTHONPATH": str(REPO_ROOT / "skills" / "loop-shared" / "scripts"),
             tick_gate.LOCK_TTL_ENV: str(self.ttl),
             "DEVLOOPS_AGENT_ID": "race",
         })

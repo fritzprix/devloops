@@ -35,11 +35,12 @@ class CliInstallTest(unittest.TestCase):
         for s in ["worker-loop", "gatekeeper-loop", "producer-loop", "pm-loop", "qa-loop"]:
             self.assertTrue((target / ".agents" / "skills" / s / "SKILL.md").is_file())
 
-        # Each skill carries its own devloops_lib; there is no shared copy
+        # One shared devloops_lib in loop-shared; no skill carries a copy
+        lib = target / ".agents" / "skills" / "loop-shared" / "scripts" / "devloops_lib"
+        self.assertTrue((lib / "config.py").is_file())
+        self.assertTrue((lib / "cli.py").is_file())
         for s in ["worker-loop", "gatekeeper-loop", "producer-loop", "pm-loop", "qa-loop"]:
-            lib = target / ".agents" / "skills" / s / "scripts" / "devloops_lib"
-            self.assertTrue((lib / "config.py").is_file())
-            self.assertTrue((lib / "cli.py").is_file())
+            self.assertFalse((target / ".agents" / "skills" / s / "scripts" / "devloops_lib").exists())
         self.assertFalse((target / ".agents" / "devloops_lib").exists())
 
         # Check config
@@ -106,7 +107,7 @@ class CliInstallTest(unittest.TestCase):
         custom_skills_dir.mkdir()
 
         # Copy required skills
-        for s in ["worker-loop", "gatekeeper-loop", "producer-loop", "pm-loop", "qa-loop"]:
+        for s in ["loop-shared", "worker-loop", "gatekeeper-loop", "producer-loop", "pm-loop", "qa-loop"]:
             s_dir = custom_skills_dir / s
             s_dir.mkdir()
             (s_dir / "SKILL.md").write_text(f"# {s}", encoding="utf-8")
@@ -136,10 +137,10 @@ class CliInstallTest(unittest.TestCase):
         fake_pkg = self.tmp_dir / "fake_installed_pkg"
         fake_pkg.mkdir()
 
-        # Create bundled wheel structure: pkg_dir/assets/skills and pkg_dir/assets/templates
+        # Create bundled wheel structure: pkg_dir/assets/skills; the template is in loop-shared/assets
         bundled_skills = fake_pkg / "assets" / "skills"
-        bundled_templates = fake_pkg / "assets" / "templates"
-        for s in ["worker-loop", "gatekeeper-loop", "producer-loop", "pm-loop", "qa-loop"]:
+        bundled_templates = bundled_skills / "loop-shared" / "assets"
+        for s in ["loop-shared", "worker-loop", "gatekeeper-loop", "producer-loop", "pm-loop", "qa-loop"]:
             s_dir = bundled_skills / s
             s_dir.mkdir(parents=True)
             (s_dir / "SKILL.md").write_text(f"# {s}", encoding="utf-8")
@@ -231,7 +232,7 @@ class CliInstallTest(unittest.TestCase):
         state_file.write_text('{"current": 101}', encoding="utf-8")
         lock_file = state_file.parent / "tick.lock"
         results_file = self.tmp_dir / "results.json"
-        gate = Path(cli.__file__).resolve().parent.parent / "skills" / "worker-loop" / "scripts" / "tick_gate.py"
+        gate = REPO_ROOT / "skills" / "worker-loop" / "scripts" / "tick_gate.py"
         agent = self.tmp_dir / "agent.py"
         agent.write_text(
             "import json, subprocess, sys\n"

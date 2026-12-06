@@ -20,12 +20,12 @@ import json
 import sys
 from pathlib import Path
 
-# The skill ships its own copy of devloops_lib next to this script.
-_script_dir = Path(__file__).resolve().parent
+# devloops_lib lives in the loop-shared skill next to this skill.
+_script_dir = Path(__file__).resolve().parents[2] / "loop-shared" / "scripts"
 if str(_script_dir) not in sys.path:
     sys.path.insert(0, str(_script_dir))
 
-from issue_candidates import fetch_candidates
+from devloops_lib.issue_candidates import fetch_candidates
 
 from devloops_lib.config import get_state_path, load_config
 from devloops_lib.gh import GhError

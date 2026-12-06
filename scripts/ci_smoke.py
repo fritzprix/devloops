@@ -32,20 +32,17 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS = ("worker-loop", "gatekeeper-loop", "producer-loop")
-WHEEL_REQUIRED = [
-    f"devloops_lib/assets/skills/{skill}/{rel}"
-    for skill in SKILLS
-    for rel in ("SKILL.md", "scripts/devloops_lib/cli.py", "assets/devloops.config.yaml")
-] + [
-    "devloops_lib/assets/templates/devloops.config.yaml",
+WHEEL_REQUIRED = [f"devloops_lib/assets/skills/{skill}/SKILL.md" for skill in SKILLS] + [
+    "devloops_lib/assets/skills/loop-shared/scripts/devloops_lib/cli.py",
+    "devloops_lib/assets/skills/loop-shared/assets/devloops.config.yaml",
     "devloops_lib/cli.py",
     "devloops_lib/claims.py",
     "devloops_lib/guard.py",
     "devloops_lib/tick_gate.py",
 ]
 SDIST_REQUIRED = [f"skills/{skill}/SKILL.md" for skill in SKILLS] + [
-    "templates/devloops.config.yaml",
-    "devloops_lib/cli.py",
+    "skills/loop-shared/assets/devloops.config.yaml",
+    "skills/loop-shared/scripts/devloops_lib/cli.py",
     "pyproject.toml",
     "PKG-INFO",
 ]
@@ -133,7 +130,7 @@ def check_missing_assets(wheel: Path, work: Path) -> None:
     check(devloops.is_file(), f"console script missing: {devloops}")
 
     cases = [
-        (package / "assets" / "templates" / "devloops.config.yaml", "config template"),
+        (package / "assets" / "skills" / "loop-shared" / "assets" / "devloops.config.yaml", "config template"),
         (package / "assets" / "skills" / "producer-loop", "producer-loop"),
     ]
     for removed, message in cases:

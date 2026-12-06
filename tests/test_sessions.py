@@ -27,7 +27,7 @@ def _acquire_in_child(loop_dir: str, session: str, out: multiprocessing.Queue) -
         env = {
             "LOOP_STATE_DIR": loop_dir,
             "DEVLOOPS_SESSION_ID": session,
-            "PYTHONPATH": str(root),
+            "PYTHONPATH": str(root / "skills" / "loop-shared" / "scripts"),
         }
         with patch.dict(os.environ, env, clear=False):
             out.put(acquire_checkin(None, Path(loop_dir) / "checkins.json", session=session))

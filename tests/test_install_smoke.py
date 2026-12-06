@@ -53,7 +53,7 @@ LEGACY_SCRIPT_REF = re.compile(r"skills/[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.py")
 # Relative markdown links, e.g. (references/x.md) or (../worker-loop/references/y.md).
 MD_LINK = re.compile(r"\]\((?!https?://|mailto:)([^)#\s]+\.md)(?:#[^)\s]*)?\)")
 # The documented base-branch library-import one-liner (bash form) in worktree-setup.md.
-DOC_ONELINER = re.compile(r'BASE=\$\(python3 -c "(.+?)" "\$SKILL_DIR/scripts"\)')
+DOC_ONELINER = re.compile(r'BASE=\$\(python3 -c "(.+?)" "\$SKILL_DIR/\.\./loop-shared/scripts"\)')
 
 
 def _run(cmd: list[str], cwd: Path, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
@@ -89,7 +89,7 @@ def _install(cwd_dir: Path, target: Path) -> str:
             f"sys.exit(main(['install', '--target', {str(target)!r}]))"
         )
         proc = _run([sys.executable, "-c", code], cwd=cwd_dir,
-                    env_extra={"PYTHONPATH": str(REPO_ROOT)})
+                    env_extra={"PYTHONPATH": str(REPO_ROOT / "skills" / "loop-shared" / "scripts")})
     if proc.returncode != 0:
         raise RuntimeError(f"install failed:\n{proc.stdout}\n{proc.stderr}")
     return proc.stdout
@@ -123,8 +123,10 @@ class RelocatedInstallSmokeTest(unittest.TestCase):
         for skill in REQUIRED_SKILLS:
             self.assertTrue((self.skills_dest / skill / "SKILL.md").is_file(),
                             f"{skill}/SKILL.md missing after install")
-            self.assertTrue((self.skills_dest / skill / "scripts" / "devloops_lib" / "config.py").is_file(),
-                            f"{skill} must carry its own devloops_lib")
+            self.assertEqual((self.skills_dest / skill / "scripts" / "devloops_lib").exists(), skill == "loop-shared",
+                             f"only loop-shared carries devloops_lib ({skill})")
+        self.assertTrue((self.skills_dest / "loop-shared" / "SKILL.md").is_file())
+        self.assertTrue((self.skills_dest / "loop-shared" / "scripts" / "devloops_lib" / "config.py").is_file())
         self.assertTrue((self.target / "devloops.config.yaml").is_file())
 
     def test_skill_script_references_resolve_and_are_counted_per_skill(self):
@@ -192,7 +194,7 @@ class RelocatedInstallSmokeTest(unittest.TestCase):
         code = match.group(1)
         self.assertIn("sys.path.insert(0, sys.argv[1])", code)
         self.assertIn("base_branch", code)
-        skill_scripts = self.skills_dest / "worker-loop" / "scripts"
+        skill_scripts = self.skills_dest / "worker-loop" / "../loop-shared" / "scripts"
         proc = _run([sys.executable, "-c", code, str(skill_scripts)], cwd=self.target)
         self.assertEqual(proc.returncode, 0,
                          f"documented one-liner failed in relocated install:\n{proc.stderr}")
@@ -215,15 +217,14 @@ class RelocatedInstallSmokeTest(unittest.TestCase):
                              f"{doctor.relative_to(self.target)} failed to compile:\n{proc.stderr}")
 
     def test_installed_lib_imports_from_relocated_layout(self):
-        # Skill installers copy one skill directory, so each skill's own copy must import.
-        for skill in REQUIRED_SKILLS:
-            proc = _run(
-                [sys.executable, "-c", "import devloops_lib.config, devloops_lib.tick_gate, devloops_lib.gh, "
-                                       "devloops_lib.claims, devloops_lib.guard, devloops_lib.cli"],
-                cwd=self.cwd_dir,
-                env_extra={"PYTHONPATH": str(self.skills_dest / skill / "scripts")},
-            )
-            self.assertEqual(proc.returncode, 0, f"{skill} devloops_lib import failed:\n{proc.stderr}")
+        # Every skill imports the one devloops_lib of the installed loop-shared skill.
+        proc = _run(
+            [sys.executable, "-c", "import devloops_lib.config, devloops_lib.tick_gate, devloops_lib.gh, "
+                                   "devloops_lib.claims, devloops_lib.guard, devloops_lib.cli"],
+            cwd=self.cwd_dir,
+            env_extra={"PYTHONPATH": str(self.skills_dest / "loop-shared" / "scripts")},
+        )
+        self.assertEqual(proc.returncode, 0, f"loop-shared devloops_lib import failed:\n{proc.stderr}")
 
     def test_skill_tick_wrapper_runs_agent_under_lock(self):
         tmp = tempfile.TemporaryDirectory()
@@ -248,7 +249,7 @@ class RelocatedInstallSmokeTest(unittest.TestCase):
         proc = _run([sys.executable, str(doctor), "--init"], cwd=project)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual((project / "devloops.config.yaml").read_text(encoding="utf-8"),
-                         (REPO_ROOT / "templates" / "devloops.config.yaml").read_text(encoding="utf-8"))
+                         (REPO_ROOT / "skills" / "loop-shared" / "assets" / "devloops.config.yaml").read_text(encoding="utf-8"))
 
     def test_no_dev_only_test_wrappers_are_installed(self):
         self.assertEqual(sorted(self.skills_dest.glob("*/scripts/test_*.py")), [])

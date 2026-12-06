@@ -9,6 +9,8 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 from devloops_lib import config
 
 
@@ -207,7 +209,7 @@ commands:
         self.assertTrue((worktrees["b"] / "new.txt").exists())
 
     def test_documented_worktree_commands_use_the_agent_suffix(self):
-        skills = Path(config.__file__).resolve().parent.parent / "skills"
+        skills = REPO_ROOT / "skills"
         worker = (skills / "worker-loop" / "references" / "worktree-setup.md").read_text(encoding="utf-8")
         gatekeeper = (skills / "gatekeeper-loop" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn(".worktrees/worker${DEVLOOPS_AGENT_ID:+-$DEVLOOPS_AGENT_ID}", worker)
@@ -312,7 +314,7 @@ class ConfigErrorTest(unittest.TestCase):
             ["-m", "devloops_lib.cli", "tick", "worker", "--agent-cmd", "exit 0"],
         ]
         env = {k: v for k, v in os.environ.items() if k not in ("LOOP_STATE_DIR", "DEVLOOPS_TICK_TOKEN")}
-        env["PYTHONPATH"] = str(root)
+        env["PYTHONPATH"] = str(root / "skills" / "loop-shared" / "scripts")
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             (Path(tmp) / "devloops.config.json").write_text("{", encoding="utf-8")
