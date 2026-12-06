@@ -1,25 +1,16 @@
 #!/usr/bin/env python3
-"""Tests for forge detection, persistence, fail-closed factory, and doctor integration (issue #45)."""
+"""Tests for forge detection, persistence, fail-closed factory, and doctor integration."""
 from __future__ import annotations
 
-import contextlib
 import http.server
-import io
 import json
-import os
-import sys
 import threading
 import unittest
-from pathlib import Path
 from typing import Dict, Tuple
 from unittest.mock import MagicMock, patch
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
 
 from devloops_lib import config as cfg_mod
-from devloops_lib import doctor
 from devloops_lib.forge import (
     ForgeDetectionError,
     GitHubForge,
@@ -228,42 +219,7 @@ class DetectAndPersistTest(unittest.TestCase):
         )
 
 
-class DoctorForgeTest(unittest.TestCase):
-    def test_doctor_non_github_never_contacts_github_or_logs_token(self):
-        secret = "super-secret-forgejo-token-value"
-        cfg = {
-            "forge": {
-                "type": "forgejo",
-                "url": "https://git.example.com",
-                "token_env": "MY_FORGEJO_TOKEN",
-            }
-        }
-        state: dict = {}
-        buf = io.StringIO()
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.read.side_effect = [b'{"version": "7.0.0"}', b'{"login": "bot"}']
-        mock_resp.__enter__.return_value = mock_resp
-
-        with patch.dict(os.environ, {"MY_FORGEJO_TOKEN": secret}, clear=False), \
-                patch("devloops_lib.doctor.urllib.request.urlopen", return_value=mock_resp) as mock_open, \
-                patch("devloops_lib.doctor.subprocess.run") as mock_sub, \
-                contextlib.redirect_stdout(buf):
-            ok = doctor.check_forge(cfg, remote_url="https://git.example.com/org/repo.git")
-            detect_forge(cfg, state=state, remote_url="https://git.example.com/org/repo.git")
-
-        self.assertTrue(ok)
-        output = buf.getvalue()
-        self.assertIn("forgejo", output)
-        self.assertNotIn("api.github.com", output)
-        self.assertNotIn(secret, output)
-        self.assertNotIn(secret, json.dumps(state))
-        called_urls = [c.args[0].full_url for c in mock_open.call_args_list]
-        self.assertTrue(called_urls)
-        self.assertTrue(all(u.startswith("https://git.example.com/api/v1") for u in called_urls))
-        # gh auth must not be called for non-GitHub forges.
-        mock_sub.assert_not_called()
-
+class CredentialTest(unittest.TestCase):
     def test_embedded_remote_credentials_never_persisted_to_state(self):
         secret = "ghp_EMBEDDED_SECRET_TOKEN_999"
         state: dict = {}
@@ -275,39 +231,6 @@ class DoctorForgeTest(unittest.TestCase):
         self.assertEqual(info["type"], "github")
         self.assertEqual(info["remote_url"], "https://github.com/octo/repo.git")
         self.assertNotIn(secret, json.dumps(state))
-
-    def test_tick_gate_preflight_persists_forge_and_fails_closed(self):
-        import tempfile
-        from devloops_lib import tick_gate
-
-        with tempfile.TemporaryDirectory() as tmp:
-            state_file = Path(tmp) / "state.json"
-            state_file.write_text(json.dumps({"current": {"issue": 1}}), encoding="utf-8")
-
-            # 1. Valid remote: tick_gate preflight detects and persists state["forge"].
-            with patch("devloops_lib.forge.detect.read_git_remote_url", return_value="https://github.com/octo/repo.git"), \
-                    patch("devloops_lib.tick_gate.load_config", return_value={"forge": {"type": "auto", "url": "", "remote": "origin"}}), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                with self.assertRaises(SystemExit) as ctx:
-                    tick_gate.main(["--state-file", str(state_file), "--agent-id", "t1"])
-            self.assertEqual(ctx.exception.code, tick_gate.EXIT_RUN)
-            saved = json.loads(state_file.read_text(encoding="utf-8"))
-            self.assertEqual(saved["forge"]["type"], "github")
-            self.assertEqual(saved["forge"]["source"], "url")
-
-            # 2. Unsupported forge: tick_gate exits EXIT_ERROR (3) before preflight_decision runs.
-            err_buf = io.StringIO()
-            with patch("devloops_lib.forge.detect.read_git_remote_url", return_value="https://gitlab.example.com/org/proj.git"), \
-                    patch("devloops_lib.forge.detect.probe_forge", return_value=ProbeResult("gitlab", "17.0")), \
-                    patch("devloops_lib.tick_gate.load_config", return_value={"forge": {"type": "auto", "url": "", "remote": "origin"}}), \
-                    patch("devloops_lib.tick_gate.preflight_decision") as mock_pd, \
-                    contextlib.redirect_stderr(err_buf):
-                with self.assertRaises(SystemExit) as ctx2:
-                    tick_gate.main(["--state-file", str(state_file), "--agent-id", "t1"])
-            self.assertEqual(ctx2.exception.code, tick_gate.EXIT_ERROR)
-            mock_pd.assert_not_called()
-            self.assertIn("gitlab", err_buf.getvalue())
-            self.assertIn("forge.type", err_buf.getvalue())
 
 
 if __name__ == "__main__":

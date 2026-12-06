@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Tests for pr_state: the one decider for worker-loop and gatekeeper-loop.
+
+The CI fixtures are recorded `statusCheckRollup` output (see fixtures/):
+`failed` has a failed Windows test, `green` and `green_matrix` passed,
+`running` and `running_one` were recorded while CI ran, and `skipped` holds
+only runs where every job was skipped.
+"""
+import unittest
+
+from devloops_lib import pr_state
+from tests.loop_fakes import ME, OLD, LoopForge, comment, make_pr, marked, response, rollup, verdict
+
+T0, T1, T2, T3 = ("2026-11-29T10:00:00Z", "2026-11-29T10:30:00Z", "2026-11-29T11:00:00Z", "2026-11-29T12:00:00Z")
+
+
+def decide(comments=(), checks="green", labels=(), blockers=(), required=(), **pr_args):
+    pr = make_pr(labels=labels, checks=rollup(checks) if isinstance(checks, str) else checks, **pr_args)
+    forge = LoopForge([pr])
+    return pr_state.decide(pr, list(comments), forge.ci_status(pr, required_checks=required), ME, list(blockers))[0]
+
+
+class UpdateRuleTest(unittest.TestCase):
+    """Any update after the last verdict goes to the gatekeeper: review."""
+
+    def test_never_reviewed(self):
+        self.assertEqual(decide(), "review")
+
+    def test_new_head(self):
+        self.assertEqual(decide([verdict(T0, "changes-requested", OLD)]), "review")
+
+    def test_worker_done(self):
+        comments = [verdict(T0, "changes-requested"), response(T1)]
+        self.assertEqual(decide(comments, labels=["worker:done"]), "review")
+
+    def test_owner_comment_after_clean(self):
+        self.assertEqual(decide([verdict(T0, "clean"), comment(T2, "Owner note.")]), "review")
+
+    def test_comment_of_a_stranger_is_not_an_update(self):
+        stranger = comment(T2, "drive-by", author="someone", association="NONE")
+        self.assertEqual(decide([verdict(T0, "approve"), stranger]), "merge")
+
+    def test_marked_comment_is_not_an_owner_comment(self):
+        note = marked(T2, "gatekeeper-loop: note")
+        self.assertEqual(decide([verdict(T0, "approve"), note]), "merge")
+
+    def test_green_ci_after_clean_is_review(self):
+        self.assertEqual(decide([verdict(T0, "clean")]), "review")
+
+    def test_only_skipped_runs_are_no_ci(self):
+        # No result is not a pass when a check is required.
+        self.assertEqual(decide([verdict(T0, "clean")], "skipped", required=["Test (ubuntu-latest)"]), "wait-ci")
+        self.assertEqual(decide([verdict(T0, "clean")], "skipped"), "review")
+
+
+class ChangesRequestedTest(unittest.TestCase):
+    def test_running_ci_does_not_hide_changes_requested(self):
+        comments = [verdict(T0, "clean"), verdict(T1, "changes-requested")]
+        for checks in ("running", "running_one"):
+            with self.subTest(checks=checks):
+                self.assertEqual(decide(comments, checks), "address-gatekeeper")
+
+    def test_owner_comment_after_changes_requested_goes_to_the_worker(self):
+        comments = [verdict(T0, "changes-requested"), comment(T2, "Do (a).")]
+        self.assertEqual(decide(comments), "address-gatekeeper")
+
+    def test_response_without_worker_done_stays_with_the_worker(self):
+        self.assertEqual(decide([verdict(T0, "changes-requested"), response(T1)]), "address-gatekeeper")
+
+    def test_worker_done_then_running_ci_waits(self):
+        comments = [verdict(T0, "changes-requested"), response(T1)]
+        self.assertEqual(decide(comments, "running", labels=["worker:done"]), "wait-ci")
+
+    def test_worker_done_after_any_verdict_is_review(self):
+        for kind in ("changes-requested", "clean", "approve", "escalate"):
+            with self.subTest(kind=kind):
+                self.assertEqual(decide([verdict(T0, kind)], labels=["worker:done"]), "review")
+
+    def test_owner_answer_to_needs_owner_goes_back_to_the_worker(self):
+        comments = [verdict(T0, "changes-requested"), marked(T1, "worker-loop: needs-owner")]
+        self.assertEqual(decide(comments, labels=["needs-owner"]), "wait-owner")
+        comments.append(comment(T2, "(a)"))
+        self.assertEqual(decide(comments, labels=["needs-owner"]), "address-gatekeeper")
+
+
+class FailingCiTest(unittest.TestCase):
+    def test_failing_ci_goes_to_the_worker_after_any_verdict(self):
+        for kind in ("clean", "approve", "changes-requested", "escalate"):
+            with self.subTest(kind=kind):
+                self.assertEqual(decide([verdict(T0, kind)], "failed"), "fix-ci")
+        self.assertEqual(decide([], "failed"), "fix-ci")
+
+    def test_needs_owner_and_blockers_do_not_hide_failing_ci(self):
+        self.assertEqual(decide([marked(T1, "worker-loop: needs-owner")], "failed", labels=["needs-owner"]), "fix-ci")
+        self.assertEqual(decide([verdict(T0, "clean")], "failed", blockers=[9]), "fix-ci")
+
+    def test_a_superseded_cancelled_run_is_not_a_failure(self):
+        checks = [
+            {"__typename": "CheckRun", "name": "Test", "conclusion": "CANCELLED", "workflowName": "CI",
+             "startedAt": "2026-11-29T09:00:00Z", "completedAt": "2026-11-29T09:01:00Z",
+             "detailsUrl": "https://github.com/acme/widgets/actions/runs/1/job/1"},
+            {"__typename": "CheckRun", "name": "Test", "conclusion": "SUCCESS", "workflowName": "CI",
+             "startedAt": "2026-11-29T09:05:00Z", "completedAt": "2026-11-29T09:09:00Z",
+             "detailsUrl": "https://github.com/acme/widgets/actions/runs/2/job/1"},
+        ]
+        self.assertEqual(decide([verdict(T0, "clean")], checks), "review")
+
+    def test_a_failed_check_that_is_not_required_is_ignored(self):
+        self.assertEqual(decide([], "failed", required=["Test (ubuntu-latest)"]), "review")
+        self.assertEqual(decide([], "failed", required=["test (windows-latest)"]), "fix-ci")
+
+    def test_entry_lists_the_failed_check(self):
+        forge = LoopForge([make_pr(checks=rollup("failed"))])
+        entry = pr_state.summarize(forge, 7, ME, [])
+        self.assertEqual((entry["action"], entry["ciState"], entry["ciFailing"]),
+                         ("fix-ci", "failure", ["test (windows-latest)"]))
+
+
+class NoUpdateTest(unittest.TestCase):
+    """Without an update, the last verdict says who acts."""
+
+    def test_after_each_verdict(self):
+        expected = {"changes-requested": "address-gatekeeper", "approve": "merge", "escalate": "wait-owner"}
+        for kind, action in expected.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(decide([verdict(T0, kind)]), action)
+        self.assertEqual(decide([verdict(T0, "clean")], "running"), "wait-ci")
+
+    def test_escalate_then_owner_comment_is_review(self):
+        self.assertEqual(decide([verdict(T0, "escalate"), comment(T2, "Go with (b).")]), "review")
+
+
+class MergeConditionTest(unittest.TestCase):
+    """`merge` needs approve at the current head, green CI, no draft, no conflict, no needs-owner."""
+
+    APPROVED = [verdict(T0, "approve")]
+
+    def test_approve_at_the_head_with_green_ci_merges(self):
+        self.assertEqual(decide(self.APPROVED), "merge")
+        self.assertEqual(decide(self.APPROVED, "green", required=["Test (ubuntu-latest)"]), "merge")
+
+    def test_approve_at_an_old_head_is_review(self):
+        self.assertEqual(decide([verdict(T0, "approve", OLD)]), "review")
+
+    def test_owner_comment_after_approve_is_review(self):
+        self.assertEqual(decide(self.APPROVED + [comment(T1, "Wait, also check X.")]), "review")
+
+    def test_pending_or_missing_required_check_waits(self):
+        self.assertEqual(decide(self.APPROVED, "running"), "wait-ci")
+        self.assertEqual(decide(self.APPROVED, "green", required=["e2e"]), "wait-ci")
+
+    def test_draft_conflict_needs_owner_and_blocker_stop_the_merge(self):
+        self.assertEqual(decide(self.APPROVED, draft=True), "draft")
+        self.assertEqual(decide(self.APPROVED, mergeable=False), "resolve-conflict")
+        self.assertEqual(decide(self.APPROVED, labels=["needs-owner"]), "wait-owner")
+        self.assertEqual(decide(self.APPROVED, blockers=[9]), "blocked")
+
+    def test_answered_needs_owner_still_blocks_the_merge_until_the_label_goes(self):
+        comments = [verdict(T0, "escalate"), comment(T1, "Approved by me."), verdict(T2, "approve")]
+        self.assertEqual(decide(comments, labels=["needs-owner"]), "wait-owner")
+        self.assertEqual(decide(comments), "merge")
+
+
+class EscalateTest(unittest.TestCase):
+    def test_same_item_declined_twice(self):
+        comments = [verdict(T0, "changes-requested"),
+                    response(T1, 1, "- **G1.1** declined — out of scope"),
+                    verdict(T2, "changes-requested", rnd=2),
+                    response(T3, 2, "- **G1.1** declined — still out of scope")]
+        self.assertEqual(decide(comments, labels=["worker:done"]), "escalate")
+
+    def test_declines_before_the_last_escalate_do_not_count(self):
+        comments = [response(T0, 1, "- **G1.1** declined — a"),
+                    verdict(T1, "escalate"),
+                    verdict(T2, "changes-requested"),
+                    response(T3, 1, "- **G1.1** declined — b")]
+        self.assertEqual(decide(comments, labels=["worker:done"]), "review")
+
+    def test_no_round_limit(self):
+        comments = []
+        for rnd in range(1, 8):
+            comments += [verdict(f"2026-11-29T1{rnd}:00:00Z", "changes-requested", rnd=rnd),
+                         response(f"2026-11-29T1{rnd}:30:00Z", rnd, f"- **G{rnd}.1** fixed")]
+        self.assertEqual(decide(comments, labels=["worker:done"]), "review")
+
+
+class WaitTest(unittest.TestCase):
+    def test_running_ci_waits_for_both_loops(self):
+        for checks in ("running", "running_one"):
+            with self.subTest(checks=checks):
+                self.assertEqual(decide([comment(T3, "note")], checks), "wait-ci")
+
+    def test_blocker_conflict_and_needs_owner(self):
+        self.assertEqual(decide(blockers=[9]), "blocked")
+        self.assertEqual(decide(mergeable=False), "resolve-conflict")
+        self.assertEqual(decide(labels=["needs-owner"]), "wait-owner")
+
+
+class QueueTest(unittest.TestCase):
+    def test_action_sets_do_not_overlap(self):
+        self.assertFalse(pr_state.GATEKEEPER_ACTIONS & pr_state.WORKER_ACTIONS)
+
+    def test_one_failed_lookup_skips_only_that_pr(self):
+        forge = LoopForge([make_pr(1), make_pr(2)])
+        forge.fail.add(1)
+        entries = pr_state.queue(forge, ME, [])
+        self.assertEqual([(e["number"], e["action"]) for e in entries], [(1, "error"), (2, "review")])
+
+    def test_only_my_open_non_draft_prs(self):
+        forge = LoopForge([make_pr(1), make_pr(2, author="other"), make_pr(3, draft=True),
+                           make_pr(4, merged_at="2026-11-01T00:00:00Z")])
+        self.assertEqual([e["number"] for e in pr_state.queue(forge, ME, [])], [1])
+
+    def test_entry_fields(self):
+        forge = LoopForge([make_pr()])
+        forge.comments[7] = [verdict(T0, "changes-requested", OLD), verdict(T1, "escalate", OLD, 2)]
+        entry = pr_state.summarize(forge, 7, ME, [])
+        self.assertEqual((entry["round"], entry["reviewedHead"], entry["lastVerdict"], entry["ciState"]),
+                         (1, OLD, "escalate", "success"))
+
+    def test_open_blocker_of_a_closing_issue_parks_the_pr(self):
+        forge = LoopForge([make_pr(body="Fixes #5")])
+        forge.add_blocker(5, 9)
+        self.assertEqual(pr_state.summarize(forge, 7, ME, [])["action"], "blocked")
+
+
+if __name__ == "__main__":
+    unittest.main()
