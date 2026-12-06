@@ -117,7 +117,7 @@ class ReleaseChecklistDocumentTest(unittest.TestCase):
                 "devloops_lib/assets/skills/%s/SKILL.md" % skill,
                 doc,
             )
-        self.assertIn("devloops_lib/assets/templates/devloops.config.yaml", doc)
+        self.assertIn("devloops_lib/assets/skills/loop-shared/assets/devloops.config.yaml", doc)
 
 
 if __name__ == "__main__":

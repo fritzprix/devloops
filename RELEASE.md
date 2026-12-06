@@ -59,8 +59,7 @@ PY
 
 ## 4. Build both artifacts
 
-From a clean checkout of the release commit (no local edits under `skills/`,
-`devloops_lib/`, `templates/`):
+From a clean checkout of the release commit (no local edits under `skills/`):
 
 ```
 python -m build -o dist        # or: uv build
@@ -85,7 +84,7 @@ names = z.namelist()
 meta = z.read([n for n in names if n.endswith("METADATA")][0]).decode()
 print("wheel:", whl)
 print("long-description bytes ->", len(meta.split("\n\n", 1)[1].strip()))
-for pat in ("SKILL.md", "assets/templates", "entry_points.txt"):
+for pat in ("SKILL.md", "loop-shared/assets", "entry_points.txt"):
     print(pat, "->", sorted(n for n in names if pat in n))
 print("license entries ->", [n for n in names if "licen" in n.lower()])
 print("metadata ->", [ln for ln in meta.splitlines()
@@ -101,13 +100,13 @@ Required entries in the wheel (exact paths):
 devloops_lib/assets/skills/worker-loop/SKILL.md
 devloops_lib/assets/skills/gatekeeper-loop/SKILL.md
 devloops_lib/assets/skills/producer-loop/SKILL.md
-devloops_lib/assets/templates/devloops.config.yaml
+devloops_lib/assets/skills/loop-shared/assets/devloops.config.yaml
 ```
 
 Checklist:
 
 - [ ] Each required entry above is present in the wheel.
-- [ ] `devloops_lib/assets/templates/devloops.config.yaml` is present.
+- [ ] `devloops_lib/assets/skills/loop-shared/assets/devloops.config.yaml` is present.
 - [ ] `entry_points.txt` contains `devloops = devloops_lib.cli:main`.
 - [ ] `METADATA` matches `pyproject.toml` for name, version, `Requires-Python`,
       and the license expression.
@@ -136,8 +135,8 @@ PY
 
 Checklist:
 
-- [ ] Top level includes `README.md`, `pyproject.toml`, `devloops_lib`, `skills`,
-      `templates`, `scripts`, and `PKG-INFO`.
+- [ ] Top level includes `README.md`, `pyproject.toml`, `skills`, `scripts`, and
+      `PKG-INFO`.
 - [ ] `PKG-INFO` carries the same name/version/license as the wheel.
 - [ ] `LICENSE` is present (blocked until step 3 is done).
 - [ ] Root-level docs such as this `RELEASE.md` are **not** in the sdist: the
@@ -187,10 +186,9 @@ Set-Location "$TMP"
 uvx --from $wheel devloops install --target "$TMP\dl rel\proj"
 ```
 
-- [ ] `.agents/skills/{worker-loop,gatekeeper-loop,producer-loop}/SKILL.md`, each
-      skill's `scripts/devloops_lib/`, and `devloops.config.yaml` all exist.
-- [ ] `python3 scripts/sync_skill_lib.py --check` passes, so the skills ship the
-      released `devloops_lib`.
+- [ ] `.agents/skills/{loop-shared,worker-loop,gatekeeper-loop,producer-loop}/SKILL.md`,
+      `.agents/skills/loop-shared/scripts/devloops_lib/`, and `devloops.config.yaml`
+      all exist.
 - [ ] Every script path referenced by the installed `SKILL.md` files resolves and
       runs `--help` from an unrelated current directory.
 - [ ] The documented library-import one-liners work outside the source tree.

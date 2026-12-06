@@ -573,7 +573,7 @@ class TickGateTest(unittest.TestCase):
                if k not in (tick_gate.AGENT_ID_ENV, tick_gate.TOKEN_ENV, tick_gate.LOCK_TTL_ENV)}
         env.update({
             "LOOP_STATE_DIR": str(self.tmp_dir),
-            "PYTHONPATH": str(REPO_ROOT),
+            "PYTHONPATH": str(REPO_ROOT / "skills" / "loop-shared" / "scripts"),
             tick_gate.LOCK_TTL_ENV: "3",
         })
         gate = str(REPO_ROOT / "skills" / "worker-loop" / "scripts" / "tick_gate.py")
@@ -814,7 +814,7 @@ class LockPublicationTest(unittest.TestCase):
             "held = guard.__enter__();"
             "os._exit(0 if held else 1)"
         )
-        proc = subprocess.run([sys.executable, "-c", code, str(REPO_ROOT), str(self.lock_file)], timeout=60)
+        proc = subprocess.run([sys.executable, "-c", code, str(REPO_ROOT / "skills" / "loop-shared" / "scripts"), str(self.lock_file)], timeout=60)
         self.assertEqual(proc.returncode, 0)
         self.assertTrue(self.lock_file.with_name("tick.lock.guard").exists())
         self._write_stale_lock()
@@ -889,7 +889,7 @@ class LockPublicationTest(unittest.TestCase):
         )
         procs = [
             subprocess.Popen(
-                [sys.executable, "-c", code, str(REPO_ROOT), str(self.lock_file)],
+                [sys.executable, "-c", code, str(REPO_ROOT / "skills" / "loop-shared" / "scripts"), str(self.lock_file)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             )
             for _ in range(4)

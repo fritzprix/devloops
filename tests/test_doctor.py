@@ -119,23 +119,21 @@ class DoctorSkillInstallTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertFalse((project / doctor.CONFIG_NAME).exists())
 
-    def test_skill_libs_match(self):
+    def test_shared_skill_lib_found(self):
         skills_dir = self.tmp_dir / "skills"
-        self._skill_lib(skills_dir, "worker-loop", b"x = 1\n")
-        self._skill_lib(skills_dir, "gatekeeper-loop", b"x = 1\r\n")
+        self._skill_lib(skills_dir, "loop-shared", b"x = 1\n")
+        (skills_dir / "worker-loop").mkdir()
         (skills_dir / "unrelated-skill").mkdir()
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(doctor.check_skill_libs(skills_dir))
 
-    def test_skill_libs_differ_after_partial_update(self):
+    def test_missing_shared_skill_fails(self):
         skills_dir = self.tmp_dir / "skills"
-        self._skill_lib(skills_dir, "worker-loop", b"x = 2\n")
-        self._skill_lib(skills_dir, "gatekeeper-loop", b"x = 1\n")
+        (skills_dir / "worker-loop").mkdir(parents=True)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertFalse(doctor.check_skill_libs(skills_dir))
-        self.assertIn("gatekeeper-loop", out.getvalue())
-        self.assertIn("worker-loop", out.getvalue())
+        self.assertIn("loop-shared", out.getvalue())
 
     def test_skill_template_path(self):
         skill_dir = self.tmp_dir / "worker-loop"

@@ -10,7 +10,7 @@ if str(REPO_ROOT) not in sys.path:
 
 POLICY = REPO_ROOT / "skills/worker-loop/references/escalation-policy.md"
 WORKER_SKILL = REPO_ROOT / "skills/worker-loop/SKILL.md"
-TEMPLATE = REPO_ROOT / "templates/devloops.config.yaml"
+TEMPLATE = REPO_ROOT / "skills/loop-shared/assets/devloops.config.yaml"
 
 
 class EscalationPolicyTest(unittest.TestCase):

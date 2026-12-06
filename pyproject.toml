@@ -22,17 +22,14 @@ classifiers = [
 devloops = "devloops_lib.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["devloops_lib"]
+packages = ["skills/loop-shared/scripts/devloops_lib"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "skills" = "devloops_lib/assets/skills"
-"templates" = "devloops_lib/assets/templates"
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/devloops_lib",
     "/skills",
-    "/templates",
     "/scripts",
     "/README.md",
     "/pyproject.toml",

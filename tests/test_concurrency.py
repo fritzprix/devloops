@@ -122,7 +122,7 @@ class ProcessTestCase(unittest.TestCase):
         self.root = Path(tmp_name)
         self.state = self.root / "state"
         self.env = {k: v for k, v in os.environ.items() if k not in (TOKEN_ENV, WRAPPER_PID_ENV, AGENT_ID_ENV)}
-        self.env.update({"LOOP_STATE_DIR": str(self.state), "PYTHONPATH": str(REPO_ROOT)})
+        self.env.update({"LOOP_STATE_DIR": str(self.state), "PYTHONPATH": str(REPO_ROOT / "skills" / "loop-shared" / "scripts")})
         if self.ttl is not None:
             self.env[LOCK_TTL_ENV] = str(self.ttl)
         if self.SLOT_AGENT:

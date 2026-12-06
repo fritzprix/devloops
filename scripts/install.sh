@@ -15,8 +15,8 @@ if [ "$MODE" = "--link" ]; then
     ln -s "$s" "$target"
     echo "installed $name"
   done
-  [ -e "$DEST/devloops.config.yaml" ] || cp "$SRC/templates/devloops.config.yaml" "$DEST/"
+  [ -e "$DEST/devloops.config.yaml" ] || cp "$SRC/skills/loop-shared/assets/devloops.config.yaml" "$DEST/"
 else
   # Delegate to devloops CLI installer
-  PYTHONPATH="$SRC" python3 -m devloops_lib.cli install --target "$DEST"
+  PYTHONPATH="$SRC/skills/loop-shared/scripts" python3 -m devloops_lib.cli install --target "$DEST"
 fi

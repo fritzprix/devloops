@@ -135,9 +135,10 @@ supported.
 ## Install
 
 devloops installs with the [`skills` CLI](https://github.com/vercel-labs/skills)
-(Node.js 22.20 or later). Each skill is self-contained: it ships its own copy of the
-shared code (`scripts/devloops_lib/`) and the config template (`assets/`), so nothing
-else needs to be installed. Run from your project root:
+(Node.js 22.20 or later). The `loop-shared` skill holds the shared code
+(`scripts/devloops_lib/`) and the config template (`assets/`); the other skills import
+it from the same skills directory, so nothing else needs to be installed. Run from your
+project root:
 
 ```sh
 # 1. Install the three skills (prompts for your coding agents)
@@ -170,8 +171,8 @@ npx skills check     # list available updates
 npx skills update    # update the installed skills
 ```
 
-Always update the three skills together. They share state and lock files, and
-`doctor.py` fails when their copies of `devloops_lib` differ.
+Always update the skills together with `loop-shared`. They share one `devloops_lib`,
+and `doctor.py` fails when `loop-shared` is not installed next to them.
 
 ### Without Node.js
 
@@ -299,9 +300,8 @@ python3 -m unittest discover -s tests -p 'test_*.py'   # or: python3 -m pytest -
 uv build && python3 scripts/ci_smoke.py --dist dist     # wheel + relocated-install smoke test
 ```
 
-Edit shared code only in `devloops_lib/` and `templates/`, then run
-`python3 scripts/sync_skill_lib.py` and commit the copies it writes into each skill.
-`tests/test_skill_lib_sync.py` fails while a copy is out of date.
+Shared code is only in `skills/loop-shared/scripts/devloops_lib/`, and the config
+template is only in `skills/loop-shared/assets/`. There are no copies.
 
 `tests/test_concurrency.py` starts real competing processes (tick locks, wrapper
 heartbeat, lost ownership, PR and issue claim races). CI (`.github/workflows/ci.yml`)
@@ -312,9 +312,8 @@ Python 3.8 and 3.13, on every PR head and on `main`.
 
 | Path | Purpose |
 | --- | --- |
-| `skills/` | `worker-loop`, `gatekeeper-loop`, `producer-loop`, `pm-loop`. Each has `SKILL.md`, `references/`, `scripts/` (with a generated `devloops_lib/` copy), and `assets/` (generated config template). |
-| `devloops_lib/` | Shared code (the source of the copies): config, tick gate, claims, ownership guard, PR status, issue queue, producer, doctor |
-| `templates/devloops.config.yaml` | Project config template (the source of the copies) |
-| `scripts/sync_skill_lib.py` | Copies `devloops_lib/` and the template into each skill; `--check` reports stale copies |
+| `skills/` | `worker-loop`, `gatekeeper-loop`, `producer-loop`, `pm-loop`, `qa-loop`. Each has `SKILL.md`, `references/`, and `scripts/` |
+| `skills/loop-shared/scripts/devloops_lib/` | Shared code: config, tick gate, claims, ownership guard, PR status, issue queue, producer, doctor |
+| `skills/loop-shared/assets/devloops.config.yaml` | Project config template |
 | `scripts/install.sh` | Copies or links the skills and the config template into a project |
 | `tests/` | Unit tests |
