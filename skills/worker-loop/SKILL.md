@@ -13,7 +13,7 @@ A lease that nobody renews expires. The heartbeat stops after 2 hours at most (`
 
 ## Procedure
 
-1. Look at PRs first. Fix failing CI at once. Also work on a PR when the last gatekeeper verdict requests changes at the head and the PR does not have `worker:done`, or when the PR has a merge conflict.
+1. Look at PRs first. Fix failing CI at once. Also work on a PR when the last gatekeeper verdict requests changes at the head and the PR does not have `worker:done`, when the PR has a merge conflict, or when every blocker of a closing issue is closed while the gatekeeper's `clean` marker is still at the head and the branch is behind the base (`rebase`).
 2. When no PR has work, work on issues (`approved`, no open blocker).
 3. When a part is security-sensitive or the intent is not clear, escalate with `needs-owner` (see **Escalate**) and go to the next item. Escalation is not idle.
 4. Each time you push to a PR or answer on it, add `worker:done`: `forge.py pr label add N worker:done`.
@@ -39,6 +39,7 @@ Exit 4 or `LEASE LOST` from any command: stop at once. Do not push, comment, or 
   - `fix-ci`: read `forge.py ci logs N --failed` first. Find the cause, fix it, run that check locally if you can, push, and add `worker:done`. A test that fails only sometimes is a defect: fix its cause. Never re-run CI only to get green.
   - `address-gatekeeper`: read the owner comments after the verdict and follow them. Fix or decline each `G` item with a reason from the code. Push, then post one `<!-- worker-loop: response round=R head=SHA -->` with one line per item: `- **G1.1** fixed in <sha>` or `- **G1.1** declined — <reason>`. Then add `worker:done`. Without it, the PR stays with you.
   - `resolve-conflict`: bring the branch up to date (see **Base**) and add `worker:done`.
+  - `rebase`: a blocker of the closing issue closed, the `clean` marker is at the head, and the branch is behind the base. Bring the branch up to date (see **Base**), then add `worker:done`. The push makes the head new and the branch up to date, so the rule is false until the base moves again or another blocker closes.
 - **Issue**: `forge.py issue assign-me N`. If `ownerAnswer` is set, remove `needs-owner` (`forge.py issue label remove N needs-owner`) and follow the answer.
   - `BASE` = `base.py show`.
   - `LR git -C $WT switch -c <type>/<slug>-N origin/$BASE`, then `worker_state.py set-current --worker NAME --token TOKEN --ref issue:N --branch <branch>`.

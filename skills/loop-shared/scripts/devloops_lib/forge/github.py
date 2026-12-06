@@ -199,6 +199,27 @@ class GitHubForge:
         data = json.loads(self._call("pr", "view", str(number), "--json", _PR_VIEW_JSON))
         return self._parse_pr(data)
 
+    def behind_by(self, pr: PullRequest) -> Optional[int]:
+        """Commits on ``pr.base_ref`` that ``pr.head_sha`` does not have.
+
+        The compare runs against the head SHA the PR was read with, so a branch
+        that moved or was deleted afterwards cannot change the answer.
+        """
+        if not pr.base_ref or not pr.head_sha:
+            return None
+        owner, repo = self._owner_repo()
+        out = self._api(
+            "api", f"repos/{owner}/{repo}/compare/{pr.base_ref}...{pr.head_sha}",
+            "--jq", ".behind_by",
+        )
+        text = (out or "").strip()
+        if not text or text == "null":
+            return None
+        try:
+            return int(text)
+        except ValueError as exc:
+            raise ForgeError(f"GitHub behind_by #{pr.number}: invalid behind_by {text!r}") from exc
+
     _MERGE_METHOD_FLAGS = {
         "MERGE": "--merge",
         "SQUASH": "--squash",

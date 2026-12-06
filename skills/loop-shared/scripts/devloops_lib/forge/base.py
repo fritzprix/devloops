@@ -81,6 +81,10 @@ class Forge(Protocol):
 
     def get_pr(self, number: int) -> PullRequest: ...
 
+    # Commits on the PR's base branch that its head does not have, or ``None``
+    # when the forge cannot answer. The `rebase` rule needs a count above zero.
+    def behind_by(self, pr: PullRequest) -> Optional[int]: ...
+
     # CI of the PR head, judged by ``devloops_lib.ci_checks.summarize``.
     def ci_status(self, pr: PullRequest, *, required_checks: Sequence[str] = ()) -> CiSummary: ...
 

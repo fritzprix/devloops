@@ -68,6 +68,7 @@ class LoopForge:
         self.issues: Dict[int, Issue] = {i.number: i for i in issues}
         self.comments: Dict[int, List[PrComment]] = {}
         self.blockers: Dict[int, List[Blocker]] = {}
+        self.behind: Dict[int, int] = {}  # PR numbers whose head is behind the base
         self.sub_issues: Dict[int, List[int]] = {}
         self.reopened: Dict[int, List[str]] = {}
         self.labels: set = set()
@@ -138,6 +139,9 @@ class LoopForge:
     def ci_status(self, pr: PullRequest, *, required_checks: Sequence[str] = ()):
         return ci_checks.summarize(ci_checks.effective_checks(pr.raw.get("statusCheckRollup") or []),
                                    tuple(required_checks))
+
+    def behind_by(self, pr: PullRequest) -> Optional[int]:
+        return self.behind.get(pr.number, 0)
 
     def merge_pr(self, number: int, expected_head_sha: str) -> None:
         pr = self.get_pr(number)
