@@ -335,11 +335,11 @@ class WindowsProbeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             claude = Path(tmp) / "claude.exe"
             shutil.copy(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe", claude)
-            code = "import json, worker_state; print(json.dumps(worker_state.resolve_holder()))"
+            code = "import json; from devloops_lib import worker_state; print(json.dumps(worker_state.resolve_holder()))"
             env = {k: v for k, v in os.environ.items() if k != "DEVLOOPS_HOLDER_PID"}
             proc = subprocess.Popen(
                 [str(claude), "/c", sys.executable, "-c", code],
-                cwd=Path(__file__).parent, env=env, stdout=subprocess.PIPE, text=True,
+                cwd=Path(__file__).resolve().parent.parent / "skills" / "loop-shared" / "scripts", env=env, stdout=subprocess.PIPE, text=True,
             )
             out, _ = proc.communicate(timeout=30)
         self.assertEqual(json.loads(out), [proc.pid, "session"])
