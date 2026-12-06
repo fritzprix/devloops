@@ -1,13 +1,8 @@
 # Delegation budget
 
-The user sets the **total concurrent delegate cap** with `slots: N` on `/pm-loop`. The PM allocates worker, gatekeeper, and producer ticks inside that cap.
+`slots: N` on `/pm-loop` sets the total number of role ticks that run at the same time. The PM puts worker, gatekeeper, qa, and producer ticks inside that number.
 
-## Backends
-
-`delegation: cursor | claude | harness` is stored in `pm-loop` state. If the chosen backend cannot run (missing binary, auth, or quota), **stop and ask**; do not silently fall back to another backend.
-
-## Caps
-
-- Do not assign two worker delegates to the same PR in one PM tick.
-- Do not start producer when the open-issue board is at capacity (`boardFull` in the pipeline JSON passed to `plan_tick.py`).
-- When slots are fewer than the roles with work, `cascade` rotates active roles round-robin (`gatekeeper-loop` → `worker-loop` → `qa-loop` → `producer-loop`) so no role starves; follow the order returned by `cascade`. When spare slots remain, extra slots go to worker ticks (prefer base-branch CI follow-up before new feature work when CI is blocked on the base).
+- `delegation: cursor | claude | harness` is kept in the PM state. If that backend cannot run (no binary, no auth, no quota), stop and ask. Do not change to another backend silently.
+- One role with work gets one slot. Extra slots go to the worker when it has more than one item.
+- When there are fewer slots than roles with work, `cascade` rotates through `gatekeeper-loop`, `worker-loop`, `qa-loop`, `producer-loop`, so that no role waits for ever. Follow the order of `cascade`.
+- Never start two workers on the same PR.

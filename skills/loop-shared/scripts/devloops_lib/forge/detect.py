@@ -1,4 +1,4 @@
-"""Forge detection, persistence, and adapter factory (issue #45).
+"""Forge detection, persistence, and adapter factory.
 
 Resolves which git forge a repository uses from:
   1. Explicit ``forge.type`` in ``devloops.config.yaml`` (skips probing unless verified).
@@ -406,7 +406,7 @@ def detect_forge(
     return record
 
 
-# Adapter registry so issue #46 (Forgejo/Gitea) can plug in without modifying factory logic.
+# Adapter registry: one entry per forge type.
 _ADAPTERS: Dict[str, Callable[[Dict[str, Any], Dict[str, Any]], Forge]] = {}
 
 

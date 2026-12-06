@@ -105,4 +105,4 @@ Proposes cleanups for dead branches, obsolete build artifacts, and abandoned ass
 - **Safety rules**:
   - Proposes cleanups in **one rolling issue per week**.
   - **Never deletes branches or closes issues automatically**.
-  - **Never proposes deleting base/default branches** or branches listed in `cleanup.protected_branches`.
+  - **Never proposes deleting the base branch** (`project.base_branch`) or another long-lived branch.

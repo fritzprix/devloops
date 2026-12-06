@@ -1,6 +1,6 @@
-"""Contract suite every ``Forge`` implementation must pass (issue #44).
+"""Contract suite that every ``Forge`` implementation must pass.
 
-Reused by the Forgejo/Gitea adapter (#46) and the Forgejo CI integration (#48).
+The GitHub adapter, the Gitea/Forgejo adapter, and the live Forgejo CI job use it.
 
 Exports:
 - SEED          shared seed data in raw forge-payload shape
@@ -63,8 +63,7 @@ SEED: Dict[str, Any] = {
         {
             "number": 10, "title": "My feature", "url": _url("pull", 10),
             "headRefName": "feat/a", "headRefOid": "aaaa1111", "baseRefName": "main",
-            "isDraft": False, "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY",
-            "reviewDecision": "", "updatedAt": "2026-01-05T00:00:00Z",
+            "isDraft": False, "mergeable": "CONFLICTING", "updatedAt": "2026-01-05T00:00:00Z",
             "labels": [{"name": "approved"}], "author": {"login": USER},
             "body": "Fixes #1", "closingIssuesReferences": [{"number": 1}],
             "state": "OPEN",
@@ -74,100 +73,49 @@ SEED: Dict[str, Any] = {
                 {"name": "build", "conclusion": "SUCCESS"},
             ],
             "commits": [{"committedDate": "2026-01-05T00:00:00Z"}],
-            "comments": [
-                {"author": {"login": USER}, "createdAt": "2026-01-05T01:00:00Z",
-                 "body": "hello", "url": _url("pull", 10) + "#issuecomment-1"},
-            ],
         },
         {
             "number": 11, "title": "Their fix", "url": _url("pull", 11),
             "headRefName": "fix/b", "headRefOid": "bbbb2222", "baseRefName": "main",
-            "isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
-            "reviewDecision": "APPROVED", "updatedAt": "2026-01-06T00:00:00Z",
+            "isDraft": False, "mergeable": "MERGEABLE", "updatedAt": "2026-01-06T00:00:00Z",
             "labels": [], "author": {"login": "other"},
             "body": "Their body", "closingIssuesReferences": [],
             "state": "OPEN",
             "statusCheckRollup": [{"name": "test", "conclusion": "SUCCESS"}],
-            "commits": [], "comments": [],
+            "commits": [],
         },
         {
             "number": 12, "title": "Draft work", "url": _url("pull", 12),
             "headRefName": "wip/c", "headRefOid": "cccc3333", "baseRefName": "main",
-            "isDraft": True, "mergeable": "MERGEABLE", "mergeStateStatus": "BEHIND",
-            "reviewDecision": "", "updatedAt": "2026-01-07T00:00:00Z",
+            "isDraft": True, "mergeable": "MERGEABLE", "updatedAt": "2026-01-07T00:00:00Z",
             "labels": [], "author": {"login": USER},
             "body": "WIP", "closingIssuesReferences": [],
-            "state": "OPEN", "statusCheckRollup": [], "commits": [], "comments": [],
+            "state": "OPEN", "statusCheckRollup": [], "commits": [],
         },
         {
             "number": 13, "title": "Unknown state", "url": _url("pull", 13),
             "headRefName": "fix/d", "headRefOid": "dddd4444", "baseRefName": "main",
-            "isDraft": False, "mergeable": "UNKNOWN", "mergeStateStatus": "UNKNOWN",
-            "reviewDecision": "", "updatedAt": "2026-01-08T00:00:00Z",
+            "isDraft": False, "mergeable": "UNKNOWN", "updatedAt": "2026-01-08T00:00:00Z",
             "labels": [], "author": {"login": "other"},
             "body": "", "closingIssuesReferences": [],
-            "state": "OPEN", "statusCheckRollup": [], "commits": [], "comments": [],
-        },
-    ],
-    # reviewThreads GraphQL pages for PR 10
-    "threads_pages": [
-        {
-            "data": {"repository": {"pullRequest": {"reviewThreads": {
-                "pageInfo": {"hasNextPage": True, "endCursor": "c2"},
-                "nodes": [
-                    {"id": "T0", "isResolved": True, "isOutdated": False,
-                     "path": "z.py", "line": 9,
-                     "comments": {"nodes": [{"author": {"login": "reviewer"},
-                                             "body": "resolved", "url": "https://x/t0"}]}},
-                    {"id": "T1", "isResolved": False, "isOutdated": False,
-                     "path": "a.py", "line": 3,
-                     "comments": {"nodes": [{"author": {"login": "reviewer"},
-                                             "body": "Fix this", "url": "https://x/t1"}]}},
-                ],
-            }}}},
+            "state": "OPEN", "statusCheckRollup": [], "commits": [],
         },
         {
-            "data": {"repository": {"pullRequest": {"reviewThreads": {
-                "pageInfo": {"hasNextPage": False, "endCursor": None},
-                "nodes": [
-                    {"id": "T2", "isResolved": False, "isOutdated": True,
-                     "path": "b.py", "line": None,
-                     "comments": {"nodes": [{"author": {"login": "second"},
-                                             "body": "Stale note", "url": "https://x/t2"}]}},
-                ],
-            }}}},
+            "number": 14, "title": "Merged fix", "url": _url("pull", 14),
+            "headRefName": "fix/e", "headRefOid": "eeee5555", "baseRefName": "main",
+            "isDraft": False, "mergeable": "UNKNOWN", "updatedAt": "2026-01-09T00:00:00Z",
+            "labels": [], "author": {"login": USER},
+            "body": "Fixes #3", "closingIssuesReferences": [{"number": 3}],
+            "state": "MERGED", "mergedAt": "2026-01-09T00:00:00Z", "statusCheckRollup": [], "commits": [],
         },
     ],
-    # tick_gate.GRAPHQL_GATE_QUERY response shape
-    "gate": {
-        "data": {
-            "search": {"nodes": [
-                {
-                    "number": 10, "headRefOid": "aaaa1111", "mergeable": "CONFLICTING",
-                    "updatedAt": "2026-01-05T00:00:00Z", "isDraft": False,
-                    "author": {"login": USER}, "title": "My feature",
-                    "bodyText": "Fixes #1", "headRefName": "feat/a",
-                    "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE"}}}]},
-                    "comments": {"nodes": [{"createdAt": "2026-01-05T01:00:00Z"}]},
-                },
-                {
-                    "number": 11, "headRefOid": "bbbb2222", "mergeable": "MERGEABLE",
-                    "updatedAt": "2026-01-06T00:00:00Z", "isDraft": False,
-                    "author": {"login": "other"}, "title": "Their fix",
-                    "bodyText": "Their body", "headRefName": "fix/b",
-                    "commits": {"nodes": []}, "comments": {"nodes": []},
-                },
-            ]},
-            "repository": {"issues": {"nodes": [
-                {"number": 1, "title": "Producer issue", "updatedAt": "2026-01-02T00:00:00Z",
-                 "labels": {"nodes": [{"name": "auto:producer"}, {"name": "validated"}]},
-                 "assignees": {"nodes": []}},
-                {"number": 2, "title": "Feature request", "updatedAt": "2026-01-04T00:00:00Z",
-                 "labels": {"nodes": [{"name": "enhancement"}]},
-                 "assignees": {"nodes": [{"login": USER}]}},
-            ]}},
-        },
+    # Issue and PR conversation comments (GitHub issues-comments REST shape).
+    "comments": {
+        10: [{"user": {"login": USER}, "created_at": "2026-01-05T01:00:00Z", "body": "hello",
+              "html_url": _url("pull", 10) + "#issuecomment-1", "author_association": "OWNER"}],
     },
+    # Issue events: issue 2 was closed and reopened.
+    "reopened": {2: ["2026-01-04T12:00:00Z"]},
 }
 
 
@@ -177,11 +125,12 @@ class FakeForge:
     def __init__(self, auth_ok: bool = True) -> None:
         self.issues = copy.deepcopy(SEED["issues"])
         self.prs = copy.deepcopy(SEED["prs"])
-        self.threads_pages = copy.deepcopy(SEED["threads_pages"])
-        self.gate = copy.deepcopy(SEED["gate"])
+        self.comments = copy.deepcopy(SEED["comments"])
+        self.reopened = copy.deepcopy(SEED["reopened"])
+        self.labels = {l["name"] for i in self.issues + self.prs for l in i["labels"]}
         self._auth_ok = auth_ok
         self._next_issue = 100
-        # issue #65: blocked-by dependencies, raw forge-payload shape.
+        # blocked-by dependencies, raw forge-payload shape.
         # Issue 1 is blocked by open issue 2; PR 10 is blocked by open PR 11.
         self.dependencies: Dict[int, List[Dict[str, Any]]] = {
             1: [dict(self.issues[1])],
@@ -281,66 +230,33 @@ class FakeForge:
         from devloops_lib.forge import GitHubForge
         return GitHubForge._parse_pr(self._pr(number))
 
-    def ci_status(self, pr):
-        from devloops_lib.forge.models import (
-            CI_FAILURE,
-            CI_NONE,
-            CI_PENDING,
-            CI_SUCCESS,
-            CiSummary,
-        )
-        checks = pr.raw.get("statusCheckRollup") or []
+    def ci_status(self, pr, *, required_checks=()):
+        from devloops_lib import ci_checks
+        return ci_checks.summarize(ci_checks.effective_checks(pr.raw.get("statusCheckRollup") or []),
+                                   tuple(required_checks))
 
-        def state_of(c):
-            return (c.get("conclusion") or c.get("state") or c.get("status") or "").upper()
-
-        failing = [
-            c.get("name") or c.get("context")
-            for c in checks
-            if state_of(c) in {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
-        ]
-        pending = [
-            c.get("name") or c.get("context")
-            for c in checks
-            if state_of(c) in {"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "EXPECTED", "REQUESTED"}
-        ]
-        if failing:
-            state = CI_FAILURE
-        elif pending:
-            state = CI_PENDING
-        elif checks:
-            state = CI_SUCCESS
-        else:
-            state = CI_NONE
-        return CiSummary(state=state, failing=failing, pending=pending)
-
-    def unresolved_review_threads(self, pr):
-        from devloops_lib.forge.models import ReviewThread
-        out = []
-        for page in self.threads_pages:
-            section = page["data"]["repository"]["pullRequest"]["reviewThreads"]
-            for node in section["nodes"]:
-                if node["isResolved"]:
-                    continue
-                first = node["comments"]["nodes"][0]
-                out.append(ReviewThread(
-                    thread_id=node["id"], path=node["path"], line=node["line"],
-                    author=first["author"]["login"], body=first["body"],
-                    url=first["url"], outdated=node["isOutdated"],
-                ))
-        return out
-
-    def list_pr_comments(self, number: int):
+    def list_comments(self, number: int):
         from devloops_lib.forge.models import PrComment
-        pr = self._pr(number)
-        return [PrComment(author=c["author"]["login"], created_at=c["createdAt"],
-                          body=c["body"], url=c["url"]) for c in pr["comments"]]
+        self._get_any(number)
+        return [PrComment(author=c["user"]["login"], created_at=c["created_at"], body=c["body"],
+                          url=c["html_url"], association=c.get("author_association", ""))
+                for c in self.comments.get(number, [])]
 
-    def post_pr_comment(self, number: int, body: str) -> None:
-        self._pr(number)["comments"].append({
-            "author": {"login": SEED["user"]}, "createdAt": "2026-02-02T00:00:00Z",
-            "body": body, "url": _url("pull", number) + "#issuecomment-new",
+    def post_comment(self, number: int, body: str) -> None:
+        self._get_any(number)
+        self.comments.setdefault(number, []).append({
+            "user": {"login": SEED["user"]}, "created_at": "2026-02-02T00:00:00Z", "body": body,
+            "html_url": _url("issues", number) + "#issuecomment-new", "author_association": "OWNER",
         })
+
+    def reopened_at(self, number: int):
+        return list(self.reopened.get(number, []))
+
+    def list_labels(self):
+        return sorted(self.labels)
+
+    def ensure_label(self, name: str, *, color: str = "ededed", description: str = "") -> None:
+        self.labels.add(name)
 
     def merge_pr(self, number: int, expected_head_sha: str) -> None:
         if not expected_head_sha or not expected_head_sha.strip():
@@ -352,14 +268,7 @@ class FakeForge:
             )
         pr["state"] = "MERGED"
 
-    def post_issue_comment(self, number: int, body: str) -> None:
-        issue = self._issue(number)
-        issue.setdefault("comments", []).append({
-            "author": {"login": SEED["user"]}, "createdAt": "2026-02-02T00:00:00Z",
-            "body": body, "url": _url("issues", number) + "#issuecomment-new",
-        })
-
-    # -- issue dependencies (issue #65) ------------------------------------
+    # -- issue dependencies  ------------------------------------
 
     def _get_any(self, number: int) -> Dict[str, Any]:
         try:
@@ -394,18 +303,6 @@ class FakeForge:
             item.setdefault("pull_request", {"url": _url("pull", blocker_number)})
         deps.append(item)
 
-    def gate_snapshot(self, pr_limit: int = 100, issue_limit: int = 100):
-        from devloops_lib.forge.models import GateSnapshot
-        data = self.gate["data"]
-        return GateSnapshot(
-            prs=data["search"]["nodes"],
-            issues=data["repository"]["issues"]["nodes"],
-            raw=copy.deepcopy(self.gate),
-        )
-
-    def pr_head_ref(self, number: int) -> str:
-        return f"refs/pull/{number}/head"
-
 
 class GhStub:
     """Fake subprocess-level gh runner answering SEED; records every argv."""
@@ -413,24 +310,23 @@ class GhStub:
     def __init__(self, auth_ok: bool = True) -> None:
         self.issues = copy.deepcopy(SEED["issues"])
         self.prs = copy.deepcopy(SEED["prs"])
-        self.threads_pages = copy.deepcopy(SEED["threads_pages"])
-        self.gate = copy.deepcopy(SEED["gate"])
+        self.comments = copy.deepcopy(SEED["comments"])
+        self.reopened = copy.deepcopy(SEED["reopened"])
         self.auth_ok = auth_ok
         self.args_log: List[List[str]] = []
-        self.graphql_calls: List[List[str]] = []
         # Repository-level label set (G5.1): gh rejects --remove-label for
         # labels the repository does not have; the double mirrors that.
         self.repo_labels = {l["name"] for i in self.issues for l in i["labels"]}
         self.repo_labels |= {l["name"] for p in self.prs for l in p["labels"]}
         self._next_issue = 100
-        # issue #65: blocked-by dependencies, raw GitHub REST shape.
+        # blocked-by dependencies, raw GitHub REST shape.
         self.dependencies: Dict[int, List[Dict[str, Any]]] = {
             1: [copy.deepcopy(self.issues[1])],
             10: [dict(copy.deepcopy(self.prs[1]), pull_request={"url": _url("pull", 11)})],
         }
-        # issue #74: parent/sub-issue relationships (GET .../sub_issues).
+        # parent/sub-issue relationships (GET .../sub_issues).
         self.sub_issues: Dict[int, List[Dict[str, Any]]] = {}
-        # issue #109: repo merge method and merge-queue simulation.
+        # repo merge method and merge-queue simulation.
         self.default_merge_method = "MERGE"
         self.queue_merges = False
 
@@ -468,12 +364,8 @@ class GhStub:
             return json.dumps(self._pr_list(args))
         if head == ("pr", "view"):
             return json.dumps(self._find_pr(int(argv[2])))
-        if head == ("pr", "comment"):
-            return self._pr_comment(argv[2], args)
         if head == ("pr", "merge"):
             return self._pr_merge(argv[2], args)
-        if head == ("api", "graphql"):
-            return self._graphql(args)
         if len(argv) > 1 and argv[0] == "api" and argv[1].startswith("repos/"):
             return self._api_repo(argv[1], args)
         raise ForgeError(f"unexpected gh args: {args}")
@@ -553,15 +445,6 @@ class GhStub:
             and (not author or p["author"]["login"] == author)
         ]
 
-    def _pr_comment(self, number_s: str, args: List[str]) -> str:
-        pr = self._find_pr(int(number_s))
-        url = pr["url"] + f"#issuecomment-{len(pr['comments']) + 1}"
-        pr["comments"].append({
-            "author": {"login": SEED["user"]}, "createdAt": "2026-02-02T00:00:00Z",
-            "body": self._opt(args, "--body") or "", "url": url,
-        })
-        return url + "\n"
-
     def _pr_merge(self, number_s: str, args: List[str]) -> str:
         if not any(flag in args for flag in ("--merge", "--squash", "--rebase")):
             raise ForgeError("--merge, --rebase, or --squash required when not running interactively")
@@ -577,24 +460,6 @@ class GhStub:
             return ""
         pr["state"] = "MERGED"
         return ""
-
-    def _graphql(self, args: List[str]) -> str:
-        self.graphql_calls.append(list(args))
-        joined = " ".join(args)
-        if "reviewThreads" in joined:
-            cursor = self._opt(args, "cursor=") or self._cursor_from_args(args)
-            if cursor == "c2":
-                return json.dumps(self.threads_pages[1])
-            return json.dumps(self.threads_pages[0])
-        if "search(query" in joined:
-            return json.dumps(self.gate)
-        raise ForgeError(f"unknown graphql query: {joined[:120]}")
-
-    def _cursor_from_args(self, args: List[str]) -> Optional[str]:
-        for a in args:
-            if a.startswith("cursor="):
-                return a[len("cursor="):]
-        return None
 
     def _issue_id(self, number: int) -> int:
         return 10000 + number
@@ -637,6 +502,22 @@ class GhStub:
                 return json.dumps(self.dependencies.get(number, []))
             if parts[5] == "sub_issues":
                 return json.dumps(self.sub_issues.get(number, []))
+            if parts[5] == "comments":
+                self._find_issue_or_pr(number)
+                if "POST" in args:
+                    body = next(a[len("body="):] for a in args if a.startswith("body="))
+                    self.comments.setdefault(number, []).append({
+                        "user": {"login": SEED["user"]}, "created_at": "2026-02-02T00:00:00Z", "body": body,
+                        "html_url": _url("issues", number) + "#issuecomment-new", "author_association": "OWNER",
+                    })
+                    return "{}"
+                # The adapter asks `--jq` for one object per line.
+                return "".join(json.dumps({"user": c["user"]["login"], "created_at": c["created_at"],
+                                           "body": c["body"], "html_url": c["html_url"],
+                                           "author_association": c["author_association"]}) + "\n"
+                               for c in self.comments.get(number, []))
+            if parts[5] == "events":
+                return "".join(at + "\n" for at in self.reopened.get(number, []))
         raise ForgeError(f"unexpected gh api path: {path}")
 
 
@@ -740,7 +621,7 @@ class ForgeContract:
         assert pr.mergeable is False  # CONFLICTING
         assert pr.author == USER
         assert pr.labels == ("approved",)
-        assert pr.review_decision == ""  # forge-specific raw value passes through
+        assert pr.merged_at == ""
 
     def test_mergeable_unknown_is_none(self):
         assert self.forge.get_pr(13).mergeable is None
@@ -758,33 +639,38 @@ class ForgeContract:
     def test_ci_status_none(self):
         assert self.forge.ci_status(self.forge.get_pr(12)).state == CI_NONE
 
-    def test_unresolved_review_threads_paginates(self):
-        threads = self.forge.unresolved_review_threads(self.forge.get_pr(10))
-        assert [t.thread_id for t in threads] == ["T1", "T2"]
-        assert threads[0].author == "reviewer"
-        assert threads[0].body == "Fix this"
-        assert threads[1].outdated is True
+    def test_ci_status_required_checks_only(self):
+        pr = self.forge.get_pr(10)
+        assert self.forge.ci_status(pr, required_checks=["build"]).state == CI_SUCCESS
+        assert self.forge.ci_status(pr, required_checks=["test"]).state == CI_PENDING
+        assert self.forge.ci_status(pr, required_checks=["missing"]).state == CI_PENDING
 
-    def test_pr_comments_roundtrip(self):
-        before = self.forge.list_pr_comments(10)
+    def test_list_merged_prs(self):
+        merged = self.forge.list_prs(state="merged")
+        assert [p.number for p in merged] == [14]
+        assert merged[0].merged_at.startswith("2026-01-09")
+
+    def test_comments_roundtrip_on_pr_and_issue(self):
+        before = self.forge.list_comments(10)
         assert [c.body for c in before] == ["hello"]
         assert before[0].author == USER
-        self.forge.post_pr_comment(10, "worker-loop: note")
-        after = self.forge.list_pr_comments(10)
+        self.forge.post_comment(10, "worker-loop: note")
+        after = self.forge.list_comments(10)
         assert len(after) == len(before) + 1
         assert after[-1].body == "worker-loop: note"
+        self.forge.post_comment(2, "pm-loop: close-complete")
+        assert [c.body for c in self.forge.list_comments(2)] == ["pm-loop: close-complete"]
 
-    # -- gate / refs --------------------------------------------------------
+    def test_reopened_at(self):
+        assert self.forge.reopened_at(1) == []
+        assert [t[:10] for t in self.forge.reopened_at(2)] == ["2026-01-04"]
 
-    def test_gate_snapshot(self):
-        snap = self.forge.gate_snapshot()
-        assert [p["number"] for p in snap.prs] == [10, 11]
-        assert [i["number"] for i in snap.issues] == [1, 2]
+    def test_labels_list_and_ensure(self):
+        assert "approved" in self.forge.list_labels()
+        self.forge.ensure_label("needs-owner", description="Waiting for the owner")
+        assert "needs-owner" in self.forge.list_labels()
 
-    def test_pr_head_ref_mentions_number(self):
-        assert "42" in self.forge.pr_head_ref(42)
-
-    # -- issue dependencies (issue #65) -------------------------------------
+    # -- issue dependencies  -------------------------------------
     # Self-contained: every binding (in-memory fakes and the live server)
     # numbers its items differently, so these tests create their own
     # dependencies instead of reading seeded ones.
@@ -799,7 +685,7 @@ class ForgeContract:
         assert len([b for b in self.forge.blocked_by(2) if b.number == 1]) == 1
 
     def supports_pr_dependencies(self) -> bool:
-        """GitHub issue dependencies are issue-only (owner decision on #91)."""
+        """GitHub issue dependencies are issue-only."""
         return self.forge.__class__.__name__ != "GitHubForge"
 
     def test_add_blocker_pr_number(self):
@@ -820,7 +706,7 @@ class ForgeContract:
         self.forge.add_blocker(2, 3)  # closed issue 3 blocks issue 2
         assert [b.state for b in self.forge.blocked_by(2) if b.number == 3] == ["closed"]
 
-    # -- pull request merge (issue #109) ------------------------------------
+    # -- pull request merge  ------------------------------------
 
     def _pick_mergeable_pr(self):
         open_prs = self.forge.list_prs(state="open")

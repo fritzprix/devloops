@@ -1,4 +1,4 @@
-"""Forgejo and Gitea REST API forge adapter (issue #46).
+"""Forgejo and Gitea REST API forge adapter.
 
 Implements the ``Forge`` protocol over ``/api/v1`` using Python stdlib ``urllib``
 only (Python 3.8 floor).
@@ -24,22 +24,17 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from devloops_lib import ci_checks
 from devloops_lib.forge.base import ForgeError
 from devloops_lib.forge.detect import ForgeDetectionError, register_forge_adapter
 from devloops_lib.forge.models import (
-    CI_FAILURE,
-    CI_NONE,
-    CI_PENDING,
-    CI_SUCCESS,
     AuthStatus,
     Blocker,
     CiSummary,
-    GateSnapshot,
     Issue,
     PrComment,
     PullRequest,
     RepoRef,
-    ReviewThread,
 )
 
 MIN_GITEA_VERSION: Tuple[int, int, int] = (1, 21, 0)
@@ -263,7 +258,7 @@ class GiteaForge:
     def _repo_prefix(self) -> str:
         return f"/repos/{self.owner}/{self.name}"
 
-    # -- issue dependencies (issue #65) -----------------------------------
+    # -- issue dependencies -----------------------------------
 
     def blocked_by(self, number: int) -> List[Blocker]:
         path = f"{self._repo_prefix}/issues/{number}/dependencies"
@@ -322,7 +317,7 @@ class GiteaForge:
         )
 
     def list_sub_issues(self, number: int) -> List[int]:
-        """Gitea/Forgejo have no GitHub-style sub-issues API; always empty (issue #74)."""
+        """Gitea/Forgejo have no GitHub-style sub-issues API; always empty."""
         return []
 
     # -- identity / repository -------------------------------------------
@@ -346,7 +341,7 @@ class GiteaForge:
         except ForgeError as exc:
             return AuthStatus(ok=False, output=str(exc))
         # Probe issue dependencies so a disabled repo feature surfaces at auth
-        # time (issue #65 / #91 G1.3), not only on the first blocked_by call.
+        # time, not only on the first blocked_by call.
         try:
             status, _data = self._http_call(
                 "GET",
@@ -381,6 +376,9 @@ class GiteaForge:
                 if isinstance(lbl, dict) and "name" in lbl and "id" in lbl
             }
         return self._label_cache
+
+    def list_labels(self) -> List[str]:
+        return sorted(self._label_map(refresh=True))
 
     def _resolve_label_ids(self, names: Sequence[str], *, create_missing: bool = False) -> List[int]:
         mapping = self._label_map()
@@ -466,7 +464,7 @@ class GiteaForge:
         self._http_call("POST", f"{self._repo_prefix}/issues/{number}/labels", body={"labels": ids})
 
     def ensure_label(self, name: str, *, color: str = "ededed", description: str = "") -> None:
-        """Create label if missing; no-op if it already exists (issue #101 R4)."""
+        """Create label if missing; no-op if it already exists."""
         existing = self._resolve_label_ids([name], create_missing=False)
         if existing:
             return
@@ -501,7 +499,7 @@ class GiteaForge:
     # -- pull requests ----------------------------------------------------
 
     def merge_pr(self, number: int, expected_head_sha: str) -> None:
-        """Merge PR #number only if its head commit matches expected_head_sha (#109)."""
+        """Merge PR #number only if its head commit matches expected_head_sha."""
         if not expected_head_sha or not expected_head_sha.strip():
             raise ForgeError("merge_pr requires a non-empty expected_head_sha")
         pr = self.get_pr(number)
@@ -518,32 +516,13 @@ class GiteaForge:
             body={"Do": merge_style, "head_commit_id": expected_head_sha},
         )
 
-    def _review_decision(self, number: int) -> str:
-        _, reviews = self._http_call("GET", f"{self._repo_prefix}/pulls/{number}/reviews", allow_404=True)
-        if not isinstance(reviews, list) or not reviews:
-            return ""
-        latest_by_user: Dict[str, str] = {}
-        for rev in reviews:
-            state = str(rev.get("state") or "").upper()
-            if state not in ("APPROVED", "REQUEST_CHANGES", "CHANGES_REQUESTED"):
-                continue
-            user = str((rev.get("user") or {}).get("login") or "")
-            if user:
-                latest_by_user[user] = state
-        states = set(latest_by_user.values())
-        if "REQUEST_CHANGES" in states or "CHANGES_REQUESTED" in states:
-            return "CHANGES_REQUESTED"
-        if "APPROVED" in states:
-            return "APPROVED"
-        return ""
-
     @staticmethod
     def _is_draft(raw: Dict[str, Any]) -> bool:
         if isinstance(raw.get("draft"), bool):
             return raw["draft"]
         return bool(_WIP_TITLE_RE.match(str(raw.get("title") or "")))
 
-    def _parse_pr(self, raw: Dict[str, Any], *, review_decision: Optional[str] = None) -> PullRequest:
+    def _parse_pr(self, raw: Dict[str, Any]) -> PullRequest:
         head = raw.get("head") or {}
         base = raw.get("base") or {}
         mergeable_raw = raw.get("mergeable")
@@ -564,8 +543,7 @@ class GiteaForge:
             body=str(raw.get("body") or ""),
             updated_at=str(raw.get("updated_at") or ""),
             labels=labels,
-            merge_state=None,
-            review_decision=review_decision if review_decision is not None else "",
+            merged_at=str(raw.get("merged_at") or ""),
             raw=raw,
         )
 
@@ -575,130 +553,46 @@ class GiteaForge:
         author: Optional[str] = None,
         limit: int = 100,
     ) -> List[PullRequest]:
-        items = self._paginate(f"{self._repo_prefix}/pulls", params={"state": state.lower()}, limit=limit)
+        merged = state.lower() == "merged"
+        query = "closed" if merged else state.lower()
+        items = self._paginate(f"{self._repo_prefix}/pulls", params={"state": query}, limit=limit)
         prs: List[PullRequest] = []
         for raw in items:
             pr = self._parse_pr(raw)
             if author and pr.author != author:
+                continue
+            if merged and not pr.merged_at:
                 continue
             prs.append(pr)
         return prs
 
     def get_pr(self, number: int) -> PullRequest:
         _, raw = self._http_call("GET", f"{self._repo_prefix}/pulls/{number}")
-        decision = self._review_decision(number)
-        return self._parse_pr(raw, review_decision=decision)
+        return self._parse_pr(raw)
+
+    # Gitea commit status values, as check states for ci_checks.summarize.
+    _STATUS_STATE = {"success": "SUCCESS", "pending": "PENDING", "failure": "FAILURE",
+                     "error": "ERROR", "warning": "NEUTRAL"}
 
     def ci_status(self, pr: PullRequest, *, required_checks: Sequence[str] = ()) -> CiSummary:
-        if not pr.head_sha:
-            if required_checks:
-                return CiSummary(state=CI_PENDING, failing=[], pending=list(required_checks))
-            return CiSummary(state=CI_NONE)
-        _, data = self._http_call(
-            "GET", f"{self._repo_prefix}/commits/{pr.head_sha}/status", allow_404=True
-        )
-        statuses = (data or {}).get("statuses") or []
-        if not statuses:
-            if required_checks:
-                return CiSummary(state=CI_PENDING, failing=[], pending=list(required_checks))
-            return CiSummary(state=CI_NONE)
-
-        req_set = set(required_checks)
-        latest_req: Dict[str, tuple[str, int, Dict[str, Any], str]] = {}
-        if req_set:
-            for idx, st in enumerate(statuses):
-                ctx = str(st.get("context") or st.get("description") or "status")
-                if ctx not in req_set:
-                    continue
-                val = str(st.get("status") or st.get("state") or "").lower()
-                ts = str(st.get("created_at") or st.get("updated_at") or "")
-                if ts.startswith("0001-01-01"):
-                    ts = ""
-                key = (ts, idx)
-                prev = latest_req.get(ctx)
-                if prev is None or key >= (prev[0], prev[1]):
-                    latest_req[ctx] = (ts, idx, st, val)
-
-        effective: List[tuple[str, str]] = []
-        seen_req: set[str] = set()
-        for st in statuses:
-            ctx = str(st.get("context") or st.get("description") or "status")
-            if ctx in req_set:
-                if ctx not in seen_req:
-                    seen_req.add(ctx)
-                    effective.append((ctx, latest_req[ctx][3]))
-            else:
-                val = str(st.get("status") or st.get("state") or "").lower()
-                effective.append((ctx, val))
-
-        failing: List[str] = []
-        pending: List[str] = []
-        for ctx, val in effective:
-            if val in ("failure", "error"):
-                failing.append(ctx)
-            elif val == "pending":
-                pending.append(ctx)
-            # "success" and "warning" count as non-failing/non-pending.
-
-        missing = [
-            name
-            for name in required_checks
-            if (name not in latest_req or latest_req[name][3] != "success")
-            and name not in failing
-            and name not in pending
-        ]
-        if missing:
-            pending.extend(missing)
-
-        if failing:
-            state = CI_FAILURE
-        elif pending:
-            state = CI_PENDING
-        else:
-            state = CI_SUCCESS
-        return CiSummary(state=state, failing=failing, pending=pending)
-
-    def unresolved_review_threads(self, pr: PullRequest) -> List[ReviewThread]:
-        _, reviews = self._http_call("GET", f"{self._repo_prefix}/pulls/{pr.number}/reviews", allow_404=True)
-        if not isinstance(reviews, list):
-            return []
-        threads: List[ReviewThread] = []
-        seen_keys: set[Tuple[str, Optional[int], str]] = set()
-        for rev in reviews:
-            rev_id = rev.get("id")
-            if rev_id is None:
-                continue
-            _, comments = self._http_call(
-                "GET", f"{self._repo_prefix}/pulls/{pr.number}/reviews/{rev_id}/comments", allow_404=True
+        """The combined status holds the latest status of each context."""
+        statuses: List[Dict[str, Any]] = []
+        if pr.head_sha:
+            _, data = self._http_call(
+                "GET", f"{self._repo_prefix}/commits/{pr.head_sha}/status", allow_404=True
             )
-            if not isinstance(comments, list):
-                continue
-            for c in comments:
-                if c.get("resolver") or c.get("is_resolved") or c.get("resolved"):
-                    continue
-                path = str(c.get("path") or "")
-                line_raw = c.get("line") if c.get("line") is not None else c.get("new_position")
-                line = int(line_raw) if isinstance(line_raw, int) and line_raw > 0 else None
-                tid = str(c.get("thread_id") or c.get("id") or f"{path}:{line}")
-                key = (path, line, tid)
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                outdated = bool(c.get("outdated") or (line is None and c.get("original_position")))
-                threads.append(
-                    ReviewThread(
-                        thread_id=tid,
-                        path=path,
-                        line=line,
-                        author=(c.get("user") or {}).get("login"),
-                        body=str(c.get("body") or ""),
-                        url=c.get("html_url") or c.get("url"),
-                        outdated=outdated,
-                    )
-                )
-        return threads
+            statuses = (data or {}).get("statuses") or []
+        checks = [
+            {
+                "context": str(st.get("context") or "status"),
+                "state": self._STATUS_STATE.get(str(st.get("status") or st.get("state") or "").lower(), "PENDING"),
+            }
+            for st in statuses
+        ]
+        return ci_checks.summarize(checks, tuple(required_checks))
 
-    def list_pr_comments(self, number: int) -> List[PrComment]:
+    def list_comments(self, number: int) -> List[PrComment]:
+        # Gitea reports no author association: only the loop account counts as the owner.
         items = self._paginate(f"{self._repo_prefix}/issues/{number}/comments", limit=200)
         return [
             PrComment(
@@ -710,11 +604,12 @@ class GiteaForge:
             for c in items
         ]
 
-    def post_pr_comment(self, number: int, body: str) -> None:
+    def post_comment(self, number: int, body: str) -> None:
         self._http_call("POST", f"{self._repo_prefix}/issues/{number}/comments", body={"body": body})
 
-    def update_branch(self, number: int) -> None:
-        self._http_call("POST", f"{self._repo_prefix}/pulls/{number}/update")
+    def reopened_at(self, number: int) -> List[str]:
+        items = self._paginate(f"{self._repo_prefix}/issues/{number}/timeline", limit=500)
+        return [str(e.get("created_at") or "") for e in items if e.get("type") == "reopen"]
 
     def ci_logs_failed(self, pr: Any) -> Dict[str, Any]:
         """Return explicit unsupported result with target_url when logs API is unavailable."""
@@ -745,53 +640,6 @@ class GiteaForge:
             "target_url": url,
             "reason": f"{self.forge_type} REST API does not support rerunning failed CI jobs.",
         }
-
-    # -- gate / refs ------------------------------------------------------
-
-    def gate_snapshot(self, pr_limit: int = 100, issue_limit: int = 100) -> GateSnapshot:
-        open_prs = self.list_prs(state="open", limit=pr_limit)
-        open_issues = self.list_issues(state="open", limit=issue_limit)
-        try:
-            from devloops_lib.config import load_config, validate_required_checks
-
-            required_checks = validate_required_checks(load_config())
-        except Exception:
-            required_checks = []
-
-        pr_nodes: List[Dict[str, Any]] = []
-        for pr in open_prs:
-            ci = self.ci_status(pr, required_checks=required_checks)
-            mergeable_str = (
-                "MERGEABLE" if pr.mergeable is True else "CONFLICTING" if pr.mergeable is False else "UNKNOWN"
-            )
-            pr_nodes.append({
-                "number": pr.number,
-                "headRefOid": pr.head_sha,
-                "mergeable": mergeable_str,
-                "updatedAt": pr.updated_at,
-                "isDraft": pr.is_draft,
-                "author": {"login": pr.author},
-                "title": pr.title,
-                "bodyText": pr.body,
-                "headRefName": pr.head_ref,
-                "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": ci.state.upper()}}}]},
-                "comments": {"nodes": []},
-            })
-
-        issue_nodes = [
-            {
-                "number": i.number,
-                "updatedAt": i.updated_at,
-                "labels": {"nodes": [{"name": lbl} for lbl in i.labels]},
-                "assignees": {"nodes": [{"login": a} for a in i.assignees]},
-            }
-            for i in open_issues
-        ]
-        return GateSnapshot(prs=pr_nodes, issues=issue_nodes, raw={"forge": self.forge_type})
-
-    def pr_head_ref(self, number: int) -> str:
-        return f"refs/pull/{number}/head"
-
 
 class ForgejoForge(GiteaForge):
     """Thin Forgejo subclass over GiteaForge (enforces Forgejo >= 7.0.0 floor)."""

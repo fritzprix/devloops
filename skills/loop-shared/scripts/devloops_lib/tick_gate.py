@@ -1,1230 +1,198 @@
 #!/usr/bin/env python3
-"""Preflight gate for agent loops.
+"""Preflight gate for worker-loop.
 
-Computes a fingerprint from a single GraphQL request covering:
-  - Open PRs authored by @me: headRefOid, mergeable, CI statusCheckRollup state,
-    updatedAt, and last comment createdAt.
-  - Candidate issues: number, updatedAt, label names, and last comment createdAt.
-    Blocker and sub-issue link changes move an issue's updatedAt, so they are
-    covered too; a blocker closing drops it from the open-issue list.
-
-It also detects an actionable approved backlog: open issues carrying the approved
-label, not assigned to another user, and with no open PR closing them.
-
-If state.json has no 'current', the fingerprint matches 'lastFingerprint', and there
-is no actionable approved backlog, outputs 'NOOP' and exits with code 1 so external
-schedulers (e.g., `python3 tick_gate.py && ...`) do not invoke the LLM.
-
-A backlog candidate alone still wakes the gate once, but an idle tick ends by
-recording 'idleFingerprint' (via --update); while the candidate state keeps
-matching it, the gate returns NOOP even with a backlog, so a quiet queue with a
-starved approved issue does not wake a full tick on every schedule. The memo also
-records 'idleFingerprintAt' and expires after ``worker.issue_claim_ttl_minutes``:
-issue claims live on ``wip/issue-N`` branches and are not part of the fingerprint,
-so an expired foreign claim would otherwise leave the gate stuck at NOOP. A
-non-idle tick (--unlock without --update) clears the memo.
-
-The tick lock belongs to one loop slot (loop + agent id). `--lock` prints the
-ownership token as `TOKEN <token>`; `--renew`, `--unlock`, the claims, and the
-guard prove ownership with that token. Under `devloops tick`, the wrapper owns
-the lock and exports its token, so the same commands work without taking it twice.
+`--lock` takes a slot and returns RUN when this slot has `current` work, when
+another slot's run died with `current` work (one `ORPHANED <slot> <ref> ...`
+line per such slot; `worktree.py takeover` resumes it), or when
+`next_item.py` finds work: a PR that needs the worker or a free `approved`
+issue. It returns NOOP only when none of these exist, so a tick never idles
+while work exists. NOOP exits 1.
 
 Exit codes:
-  0 - RUN (actionable work or state changed)
-  1 - NOOP (state unchanged and idle)
-  2 - BUSY (a tick of this slot holds a live lock; not proof of another worker)
-  3 - ERROR (authentication, network, or GraphQL failure; not NOOP)
-  4 - LOST (this tick no longer owns the lock; stop without pushing)
+  0 - RUN (there is work)
+  1 - NOOP (no current work, no orphaned work, no next item)
+  2 - BUSY (no slot for this tick; the printed reason says why, and only
+      `slot-held` or `no-free-slot` means other workers exist)
+  3 - ERROR (config, authentication, network, or forge failure; not NOOP)
+  4 - LEASE LOST (this tick no longer owns its slot: stop working, touch nothing)
+
+--lock prints `WORKER <name>` and `TOKEN <token>`. Pass both to every later
+command of the tick. --renew extends the lease and is the ownership check before
+destructive git operations and pushes. Long commands run under lease_run.py.
 """
 from __future__ import annotations
 
 import argparse
-import contextlib
-import errno
-import hashlib
-import json
 import os
-import re
-import socket
-import subprocess
 import sys
 import time
-import uuid
-from pathlib import Path
-from typing import Any, Callable
 
-# Support running directly or as module
-try:
-    from devloops_lib.config import (
-        AGENT_ID_ENV,
-        add_agent_id_argument,
-        candidate_policy,
-        get_agent_id,
-        get_checkins_path,
-        get_state_path,
-        issue_claim_ttl_seconds,
-        load_config,
-        lock_ttl_seconds,
-    )
-    from devloops_lib.gh import GhError, gh
-    from devloops_lib.sessions import (
-        CheckinError,
-        acquire_checkin,
-        release_checkin,
-        resolve_holder_pid,
-        session_key,
-    )
-except ImportError:
-    # Walk up to find repo root
-    _root = Path(__file__).resolve().parent.parent
-    if str(_root) not in sys.path:
-        sys.path.insert(0, str(_root))
-    from devloops_lib.config import (
-        AGENT_ID_ENV,
-        add_agent_id_argument,
-        candidate_policy,
-        get_agent_id,
-        get_checkins_path,
-        get_state_path,
-        issue_claim_ttl_seconds,
-        load_config,
-        lock_ttl_seconds,
-    )
-    from devloops_lib.gh import GhError, gh
-    from devloops_lib.sessions import (
-        CheckinError,
-        acquire_checkin,
-        release_checkin,
-        resolve_holder_pid,
-        session_key,
-    )
-
-from devloops_lib import contract
+from devloops_lib import lease
+from devloops_lib import lease_heartbeat
+from devloops_lib import worker_next
+from devloops_lib import worker_claims
+from devloops_lib import worker_slots
+from devloops_lib import worker_state
+from devloops_lib import base as loop_base
+from devloops_lib.forge.base import ForgeError
 
 EXIT_RUN = 0
 EXIT_NOOP = 1
 EXIT_BUSY = 2
 EXIT_ERROR = 3
-EXIT_LOST = 4
-
-# A lock is live for this long after its last renewal. The wrapper renews it every
-# TTL/3 while the agent runs; a direct run renews it through --renew and the guard.
-LOCK_TTL_SECONDS = 1800
-LOCK_TTL_ENV = "DEVLOOPS_LOCK_TTL_SECONDS"
-DEFAULT_AGENT = "default"
-
-# The removal guard is held only for a validate-and-unlink, so a release can
-# wait briefly for it; reclaim never waits (a guard holder means "busy").
-GUARD_RELEASE_WAIT_SECONDS = 1.0
-# Windows refuses to delete a file another process has open for reading.
-UNLINK_WAIT_SECONDS = 1.0
-RETRY_INTERVAL_SECONDS = 0.01
-# os.link errors meaning "this filesystem has no hard links".
-LINK_UNSUPPORTED_ERRNOS = frozenset(
-    {errno.EPERM, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL}
-)
-
-# Set by `devloops tick` for the agent it starts; see held_by_wrapper.
-WRAPPER_PID_ENV = "DEVLOOPS_TICK_WRAPPER_PID"
-TOKEN_ENV = "DEVLOOPS_TICK_TOKEN"
-
-# Matches issue_candidates.py default (--limit 100): a starved approved issue is by
-# definition not recently updated, so a small window would drop it from backlog detection.
-ISSUE_LIMIT = 100
-# PR search covers all open PRs (closing-PR detection), so @me PRs must not be pushed
-# out of the window by other authors' PRs.
-PR_LIMIT = 100
-
-GRAPHQL_GATE_QUERY = """
-query($prQuery: String!, $prLimit: Int!, $owner: String!, $name: String!, $issueLimit: Int!) {
-  search(query: $prQuery, type: ISSUE, first: $prLimit) {
-    nodes {
-      ... on PullRequest {
-        number
-        headRefOid
-        mergeable
-        updatedAt
-        isDraft
-        author { login }
-        title
-        bodyText
-        headRefName
-        commits(last: 1) {
-          nodes {
-            commit {
-              statusCheckRollup {
-                state
-              }
-            }
-          }
-        }
-        comments(last: 1) {
-          nodes {
-            createdAt
-          }
-        }
-      }
-    }
-  }
-  repository(owner: $owner, name: $name) {
-    issues(first: $issueLimit, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
-        number
-        title
-        updatedAt
-        labels(first: 20) { nodes { name } }
-        assignees(first: 10) { nodes { login } }
-        comments(last: 1) {
-          nodes {
-            createdAt
-          }
-        }
-      }
-    }
-  }
-}
-"""
+EXIT_LEASE_LOST = worker_state.EXIT_LEASE_LOST
 
 
-# GhError is imported from devloops_lib.gh
 
-
-def default_state_path(loop_name: str = "worker-loop") -> Path:
-    return get_state_path(loop_name)
-
-
-def load_state(path: Path) -> dict:
-    if path.is_file():
-        try:
-            return json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
-
-
-def save_state(path: Path, state: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_suffix(f".tmp.{os.getpid()}.{time.time_ns()}")
+def _finish_tick(args: argparse.Namespace, token: str | None) -> int:
+    """--unlock. Only the run that owns the lease may do it."""
+    worker = args.worker or os.environ.get("DEVLOOPS_WORKER") or (token and worker_slots.find_worker_by_token(token))
+    worker = worker_state.worker_name(worker or None)
+    if not token or not lease.is_held_by(worker, token):
+        print(f"LEASE LOST: {worker} is not held by this token; nothing changed")
+        return EXIT_LEASE_LOST
     try:
-        temp_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        deadline = time.monotonic() + max(UNLINK_WAIT_SECONDS, 1.0)
-        while True:
-            try:
-                temp_path.replace(path)
-                return
-            except PermissionError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(RETRY_INTERVAL_SECONDS)
-    except BaseException:
-        if temp_path.exists():
-            try:
-                temp_path.unlink()
-            except OSError:
-                pass
-        raise
-
-
-# gh helper is imported from devloops_lib.gh
-
-
-def _pid_alive(pid: int) -> bool:
-    if sys.platform != "win32":
-        try:
-            os.kill(pid, 0)
-        except OSError:
-            return False
-        # A killed process that its parent has not reaped yet is a zombie (Linux).
-        try:
-            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        except OSError:
-            return True
-        return stat.rpartition(")")[2].split()[:1] != ["Z"]
-    import ctypes
-    from ctypes import wintypes
-    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-    STILL_ACTIVE = 259
-    kernel32 = ctypes.windll.kernel32
-    h_proc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not h_proc:
-        return False
-    try:
-        # A process that exited stays openable while any handle to it is open.
-        exit_code = wintypes.DWORD()
-        if not kernel32.GetExitCodeProcess(h_proc, ctypes.byref(exit_code)):
-            return True
-        return exit_code.value == STILL_ACTIVE
+        if args.unlock:
+            # The token is checked inside the same mutex section as the claim
+            # write: a takeover between the fast-fail above and here cannot
+            # let a stale run drop the new owner's claims.
+            worker_claims.release_finished(worker, token=token)
+        return EXIT_RUN
+    except worker_state.LeaseLost:
+        print(f"LEASE LOST: {worker} no longer holds this tick; nothing changed")
+        return EXIT_LEASE_LOST
+    except ForgeError as e:
+        sys.stderr.write(f"tick_gate forge error: {e}\n")
+        return EXIT_ERROR
+    except (worker_state.StateFileCorrupt, TimeoutError, OSError) as e:
+        sys.stderr.write(f"tick_gate state file error: {e}\n")
+        return EXIT_ERROR
     finally:
-        kernel32.CloseHandle(h_proc)
+        if args.unlock:
+            if os.environ.get(lease.INHERITED_TOKEN_ENV) == token:
+                print("LOCK KEPT (held by lease_run.py)")
+            else:
+                lease.release(worker, token)
+                print("UNLOCKED")
 
 
-def lock_ttl(config: dict | None = None) -> int:
-    """Return lock TTL: ``$DEVLOOPS_LOCK_TTL_SECONDS``, then config, then default."""
-    raw = os.environ.get(LOCK_TTL_ENV)
-    if raw:
+def _gate(worker: str) -> tuple[int, str]:
+    """RUN when there is any work for this slot; NOOP only when there is none."""
+    if worker_slots.get_current(worker):
+        return EXIT_RUN, "RUN (current work in progress)"
+    orphans = [o for o in worker_slots.orphaned_slots() if o["worker"] != worker]
+    if orphans:
+        message = f"RUN (orphaned work: {orphans[0]['ref']} in {orphans[0]['worker']})"
+        return EXIT_RUN, "\n".join([message, *(_orphan_line(o) for o in orphans)])
+    item = worker_next.next_item(worker)
+    if item is None or item["kind"] == "none":
+        return EXIT_NOOP, "NOOP (no PR needs the worker and no approved issue is free)"
+    action = f" {item['action']}" if item.get("action") else ""
+    return EXIT_RUN, f"RUN (next: {item['kind']} #{item['number']}{action})"
+
+
+def _orphan_line(orphan: dict) -> str:
+    renewed = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(orphan["lastRenewedAt"]))
+    return f"ORPHANED {orphan['worker']} {orphan['ref']} branch={orphan.get('branch') or '-'} lastRenewed={renewed}"
+
+
+def _lock_and_gate(args: argparse.Namespace) -> int:
+    stopped = loop_base.gate_sync()
+    if stopped is not None:
+        return stopped
+
+    requested = args.worker or os.environ.get("DEVLOOPS_WORKER")
+    held = lease.inherited_lease(requested)
+    if held is None:
+        owner = worker_state.resolve_owner(args.pid, args.session)
         try:
-            value = int(raw)
-        except ValueError:
-            value = 0
-        if value > 0:
-            return value
-    if config is None:
-        try:
-            config = load_config()
-        except Exception:
-            config = {}
+            held = lease.acquire(owner, requested)
+        except worker_slots.SlotBusy as e:
+            print(f"BUSY reason={e.reason} ({e})")
+            return EXIT_BUSY
+    print(f"WORKER {held.worker}")
+    print(f"TOKEN {held.token}")
+
+    code = EXIT_ERROR
     try:
-        return lock_ttl_seconds(config)
-    except Exception:
-        return LOCK_TTL_SECONDS
-
-
-def _is_stale_payload(data: dict, ttl_seconds: int) -> bool:
-    """Return True when a parsed payload describes an abandoned lock.
-
-    A payload linked to an owner lock (`ownerLock` + `ownerToken`, used by claims)
-    lives exactly as long as that tick lock is held with that token, so a live tick
-    never loses its claims to the TTL, and a dead tick's claims free at once.
-    """
-    owner_lock = data.get("ownerLock")
-    if owner_lock:
-        return not lock_is_owned(Path(owner_lock), data.get("ownerToken") or "")
-    # If lock expired by TTL (time is the last renewal), it is stale regardless of PID
-    if time.time() - data.get("time", 0) > ttl_seconds:
-        return True
-    # A recorded PID is checked only on its own host; elsewhere the TTL decides.
-    pid = data.get("pid")
-    if pid and data.get("host") in (None, socket.gethostname()):
-        return not _pid_alive(pid)
-    return False
-
-
-def _read_lock_raw(lock_file: Path) -> str | None:
-    """Read lock payload text verbatim. Returns None when the file is missing.
-
-    PermissionError counts as missing: on Windows a file being deleted cannot
-    be opened. Publication stays exclusive, so a wrong guess only means busy.
-    """
-    try:
-        return lock_file.read_text(encoding="utf-8")
-    except (FileNotFoundError, PermissionError):
-        return None
-
-
-def check_lock(lock_file: Path, ttl_seconds: int | None = None) -> bool:
-    """Return True if an active, non-stale lock exists."""
-    raw = _read_lock_raw(lock_file)
-    return raw is not None and _raw_is_live(lock_file, raw, ttl_seconds)
-
-
-def read_lock_payload(lock_file: Path) -> dict | None:
-    """Return the parsed lock payload, or None when it is missing or not a JSON object."""
-    raw = _read_lock_raw(lock_file)
-    if raw is None:
-        return None
-    try:
-        data = json.loads(raw)
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def lock_is_owned(lock_file: Path, token: str, ttl_seconds: int | None = None) -> bool:
-    """Return True if lock_file is live and carries token."""
-    if not token:
-        return False
-    data = read_lock_payload(lock_file)
-    return bool(data) and data.get("token") == token and not _is_stale_payload(data, ttl_seconds or lock_ttl())
-
-
-def describe_lock(lock_file: Path) -> str:
-    """Describe the lock holder for BUSY and LOST messages.
-
-    A holder is a tick of this loop slot. It can be a duplicate start, the slot's
-    own earlier tick, or a crashed tick whose lock has not expired yet: the text
-    reports what the lock records, never that another worker exists.
-    """
-    raw = _read_lock_raw(lock_file)
-    if raw is None:
-        return "no lock file"
-    data = read_lock_payload(lock_file)
-    if data is None:
-        return "lock payload is being written or is corrupt; it expires with the TTL"
-    now = time.time()
-    parts = [f"loop {data.get('loop', '?')}", f"agent {data.get('agent', DEFAULT_AGENT)}"]
-    pid = data.get("pid")
-    if pid:
-        host = data.get("host")
-        same_host = host in (None, socket.gethostname())
-        state = ("alive" if _pid_alive(pid) else "dead") if same_host else f"on host {host}"
-        parts.append(f"pid {pid} {state}")
-    if "time" in data:
-        parts.append(f"renewed {int(now - data['time'])}s ago")
-    if "started" in data:
-        parts.append(f"started {int(now - data['started'])}s ago")
-    parts.append("stale" if _is_stale_payload(data, lock_ttl()) else "live")
-    return ", ".join(parts)
-
-
-def owner_fields(loop: str) -> dict:
-    """Return the payload fields that identify a tick lock's owner."""
-    return {
-        "loop": loop,
-        "agent": get_agent_id() or DEFAULT_AGENT,
-        "host": socket.gethostname(),
-        "started": int(time.time()),
-    }
-
-
-def _raw_is_live(lock_file: Path, raw: str, ttl_seconds: int | None = None) -> bool:
-    """Return True if the payload read from lock_file describes a live owner.
-
-    Incomplete/corrupt payload policy: a lock file whose JSON cannot be parsed
-    (empty, partial, or corrupt) is treated as an in-progress acquisition while
-    it is younger than the TTL, so a contender never mistakes an acquiring
-    owner for a stale lock and never steals it. Only a corrupt lock older than
-    the TTL is reclaimed as stale.
-    """
-    ttl_seconds = ttl_seconds or lock_ttl()
-    try:
-        data = json.loads(raw)
-        if not isinstance(data, dict):
-            raise ValueError("lock payload must be a JSON object")
-    except Exception:
-        try:
-            mtime = lock_file.stat().st_mtime
-        except FileNotFoundError:
-            return False
-        return time.time() - mtime <= ttl_seconds
-    return not _is_stale_payload(data, ttl_seconds)
-
-
-def _publish_lock(lock_file: Path, data: bytes) -> bool:
-    """Publish a complete lock payload atomically and exclusively.
-
-    The payload is fully written to a unique temporary file, then hard-linked
-    into place: link creation is atomic and exclusive (FileExistsError if the
-    lock already exists), so the lock file never exists with an empty or
-    partial payload. On filesystems without hard-link support, falls back to
-    O_CREAT|O_EXCL create-then-write; there, the fresh-corrupt-is-live policy
-    (_raw_is_live) keeps contenders from stealing an in-progress acquisition.
-
-    A PermissionError means the lock is being deleted on Windows, so it is
-    reported as busy. Other unexpected link errors propagate.
-    """
-    tmp = lock_file.parent / f".{lock_file.name}.tmp.{uuid.uuid4().hex}"
-    tmp.write_bytes(data)
-    try:
-        try:
-            os.link(str(tmp), str(lock_file))
-            return True
-        except FileExistsError:
-            return False
-        except OSError as exc:
-            if exc.errno == errno.EACCES:
-                return False
-            if exc.errno not in LINK_UNSUPPORTED_ERRNOS:
-                raise
-        try:
-            fd = os.open(str(lock_file), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except (FileExistsError, PermissionError):
-            return False
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        return True
+        code, message = _gate(held.worker)
+        print(message)
+        return code
     finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
+        # RUN hands the lease to the tick. Every other exit, including an
+        # exception on its way out, must not leave the slot occupied.
+        if code != EXIT_RUN and not held.inherited:
+            lease.release(held.worker, held.token)
 
 
-def _try_os_lock(fd: int) -> None:
-    """Take a non-blocking exclusive OS lock on fd; raise OSError if unavailable."""
-    if sys.platform == "win32":
-        import msvcrt
-        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-
-def _os_unlock(fd: int) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-    # POSIX: closing the descriptor drops the flock.
-
-
-@contextlib.contextmanager
-def _removal_guard(lock_file: Path, wait_seconds: float = 0.0):
-    """Serialize every removal of lock_file; yield whether the guard is held.
-
-    Publishing needs the lock file to be absent, so while this guard is held
-    the payload can only change if the holder removes it. Validate-then-unlink
-    inside the guard is therefore atomic with respect to other reclaimers and
-    releasers, and cannot delete a newer owner's lock.
-
-    The guard is an OS lock on a sibling file that is never deleted. The kernel
-    drops it when the holder dies, so it has no TTL or stale state of its own.
-    Where OS locks are unavailable the guard is never held, so callers fail
-    closed: a stale lock then needs an operator `--unlock`.
-    """
-    guard_path = lock_file.parent / f"{lock_file.name}.guard"
-    deadline = time.monotonic() + wait_seconds
-    while True:
-        try:
-            fd = os.open(str(guard_path), os.O_RDWR | os.O_CREAT, 0o644)
-            break
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                yield False
-                return
-            time.sleep(RETRY_INTERVAL_SECONDS)
-        except OSError:
-            yield False
-            return
-    held = False
-    try:
-        while True:
-            try:
-                _try_os_lock(fd)
-                held = True
-                break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(RETRY_INTERVAL_SECONDS)
-        yield held
-    finally:
-        if held:
-            try:
-                _os_unlock(fd)
-            except OSError:
-                pass
-        os.close(fd)
-
-
-def _unlink_lock(lock_file: Path) -> bool:
-    """Delete the lock file; return True once it is gone."""
-    deadline = time.monotonic() + UNLINK_WAIT_SECONDS
-    while True:
-        try:
-            lock_file.unlink()
-            return True
-        except FileNotFoundError:
-            return True
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(RETRY_INTERVAL_SECONDS)
-        except OSError:
-            return False
-
-
-def _reclaim_stale(lock_file: Path) -> bool:
-    """Remove a lock only after proving it is stale; return True when it is
-    safe to attempt publishing.
-
-    Validation and removal both happen inside the removal guard. A contender
-    that finds the guard taken backs off as busy; one that gets it after a
-    reclaim finds the file absent or a fresh lock, which is never removed.
-    """
-    with _removal_guard(lock_file) as held:
-        if not held:
-            return False
-        raw = _read_lock_raw(lock_file)
-        if raw is None:
-            return True
-        if _raw_is_live(lock_file, raw):
-            return False
-        return _unlink_lock(lock_file)
-
-
-def acquire_lock_token(lock_file: Path, pid: int | None = None, extra: dict | None = None) -> str | None:
-    """Try to acquire the lock. Return the ownership token on success, None if busy.
-
-    Publication is atomic and exclusive (_publish_lock), so a freshly created
-    live lock can never be reclaimed as partially published. Stale locks are
-    removed only through the ownership-safe _reclaim_stale path. Fields in extra
-    are stored in the payload.
-    """
-    lock_file.parent.mkdir(parents=True, exist_ok=True)
-    token = uuid.uuid4().hex
-    payload = {"started": int(time.time()), **(extra or {}), "time": time.time(), "token": token}
-    if pid is not None:
-        payload["pid"] = pid
-    data = json.dumps(payload).encode("utf-8")
-    for _ in range(2):
-        if _publish_lock(lock_file, data):
-            return token
-        if check_lock(lock_file):
-            return None
-        if not _reclaim_stale(lock_file):
-            return None
-    return None
-
-
-def acquire_lock(lock_file: Path, pid: int | None = None) -> bool:
-    return acquire_lock_token(lock_file, pid=pid) is not None
-
-
-def release_lock(lock_file: Path, token: str | None = None) -> None:
-    """Remove the lock file.
-
-    With a token: ownership-safe release. The lock is unlinked only when its
-    current payload carries the same token, so a late release by an old owner
-    never deletes a replacement lock. If the removal guard stays busy the lock
-    is left in place and recovers through the TTL. Without a token:
-    unconditional operator release (CLI --unlock and legacy callers), which
-    still removes the lock when the guard cannot be taken.
-    """
-    with _removal_guard(lock_file, wait_seconds=GUARD_RELEASE_WAIT_SECONDS) as held:
-        if token is not None:
-            if not held:
-                return
-            raw = _read_lock_raw(lock_file)
-            if raw is None:
-                return
-            try:
-                data = json.loads(raw)
-            except Exception:
-                return  # cannot prove ownership of a corrupt payload: leave it
-            if not isinstance(data, dict) or data.get("token") != token:
-                return
-        _unlink_lock(lock_file)
-
-
-def _replace_payload(lock_file: Path, data: bytes) -> bool:
-    """Atomically replace the payload of an existing lock; return True on success.
-
-    Only called inside the removal guard, so nobody can remove or reclaim the lock
-    meanwhile. Windows refuses to replace a file that a reader has open, so retry briefly.
-    """
-    tmp = lock_file.parent / f".{lock_file.name}.renew.{uuid.uuid4().hex}"
-    tmp.write_bytes(data)
-    deadline = time.monotonic() + max(UNLINK_WAIT_SECONDS, 1.0)
-    try:
-        while True:
-            try:
-                os.replace(str(tmp), str(lock_file))
-                return True
-            except PermissionError:
-                if time.monotonic() >= deadline:
-                    return False
-                time.sleep(RETRY_INTERVAL_SECONDS)
-    finally:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-
-
-def renew_lock(lock_file: Path, token: str) -> bool:
-    """Renew a lock this token owns; return False if ownership is lost.
-
-    Renewal happens inside the removal guard: a contender that saw the lock as
-    stale must take the guard to remove it, and then re-reads the renewed, live
-    payload. A lock that expired but was not yet reclaimed is still this owner's.
-    """
-    if not token:
-        return False
-    with _removal_guard(lock_file, wait_seconds=GUARD_RELEASE_WAIT_SECONDS) as held:
-        if not held:
-            # Without the guard the payload cannot be replaced safely; report the
-            # current ownership so a busy guard is never mistaken for a loss.
-            return lock_is_owned(lock_file, token)
-        data = read_lock_payload(lock_file)
-        if not data or data.get("token") != token:
-            return False
-        data["time"] = time.time()
-        return _replace_payload(lock_file, json.dumps(data).encode("utf-8"))
-
-
-def held_by_wrapper(lock_file: Path) -> bool:
-    """Return True if this process runs under the `devloops tick` holding lock_file.
-
-    The wrapper exports its token to the agent. It must match the token in the
-    lock, so a duplicate tick, a gate for another slot, or a variable left over
-    from an earlier wrapper still sees a normal lock.
-    """
-    return token_holds_lock(lock_file, os.environ.get(TOKEN_ENV) or "")
-
-
-def token_holds_lock(lock_file: Path, token: str) -> bool:
-    """Return True if the lock file still carries token.
-
-    An expired lock that nobody reclaimed still carries its token: no other tick
-    ran in between, because taking the lock replaces the token.
-    """
-    if not token:
-        return False
-    data = read_lock_payload(lock_file)
-    return bool(data) and data.get("token") == token
-
-
-def _find_slot_lock_by_token(state_path: Path, token: str) -> Path | None:
-    """Return the slot-scoped tick.lock under state_path.parent/agents/ whose
-    payload carries token, or None.
-
-    A slot auto-assigned by --lock (check-in) does not carry over to separate
-    --unlock or --renew calls without DEVLOOPS_AGENT_ID: they resolve the
-    unscoped path, find no lock, and report LOST even though the caller still
-    owns a slot-scoped lock (issue #79). Tokens are unique per lock, so the
-    token identifies the owning slot without asking the caller to export it.
-    """
-    agents_dir = state_path.parent / "agents"
-    if not agents_dir.is_dir():
-        return None
-    for lock_file in sorted(agents_dir.glob("*/tick.lock")):
-        payload = read_lock_payload(lock_file)
-        if payload and payload.get("token") == token:
-            return lock_file
-    return None
-
-
-def take_tick_lock(lock_file: Path, loop: str, pid: int | None = None) -> str | None:
-    """Return this tick's token, or None if a live lock of this slot is held.
-
-    Under the wrapper that holds lock_file, the token is the wrapper's, so a call
-    inside the wrapper never counts as a duplicate tick.
-    """
-    if held_by_wrapper(lock_file):
-        return os.environ[TOKEN_ENV]
-    return acquire_lock_token(lock_file, pid=pid, extra=owner_fields(loop))
-
-
-CLOSING_PATTERN = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
-# Same heuristic as issue_candidates.py: only 3+ digit branch suffixes count as closing refs.
-BRANCH_ISSUE_PATTERN = re.compile(r"-(\d{3,})\b")
-
-
-def fetch_gate_data() -> dict:
-    """Fetch open PRs (all authors) and open issues via a single GraphQL request."""
-    repo_raw = gh("repo", "view", "--json", "owner,name")
-    repo = json.loads(repo_raw)
-    owner, name = repo["owner"]["login"], repo["name"]
-    pr_query = f"repo:{owner}/{name} is:pr is:open"
-
-    query_raw = gh(
-        "api", "graphql",
-        "-f", f"query={GRAPHQL_GATE_QUERY}",
-        "-F", f"prQuery={pr_query}",
-        "-F", f"owner={owner}",
-        "-F", f"name={name}",
-        "-F", f"prLimit={PR_LIMIT}",
-        "-F", f"issueLimit={ISSUE_LIMIT}",
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument(
+        "--worker",
+        default=None,
+        help="Worker slot (default: $DEVLOOPS_WORKER, else assigned on --lock)",
     )
-    data = json.loads(query_raw).get("data", {})
-    return {
-        "prs": data.get("search", {}).get("nodes") or [],
-        "issues": (data.get("repository") or {}).get("issues", {}).get("nodes") or [],
-    }
-
-
-def compute_fingerprint(gate_data: dict | None = None, me: str | None = None) -> str:
-    """Compute sha256 hash from @me open PRs and candidate issues.
-
-    Only PR state fields that require worker action are hashed; labels, assignees,
-    and PR body text are intentionally excluded so they do not mask a stable fingerprint.
-    Issues contribute number, updatedAt, sorted label names, and the last comment
-    createdAt. A label change or a new issue comment therefore moves the fingerprint;
-    blocker and sub-issue link changes move an issue's updatedAt, and a blocker closing
-    drops it from the open-issue list, so those changes are covered as well.
-    """
-    if gate_data is None:
-        gate_data = fetch_gate_data()
-    if me is None:
-        me = gh("api", "user", "--jq", ".login").strip()
-
-    prs_fingerprint = []
-    for pr in gate_data["prs"]:
-        if not pr:
-            continue
-        if (pr.get("author") or {}).get("login") != me:
-            continue
-        if pr.get("isDraft"):
-            continue
-
-        commit_nodes = (pr.get("commits") or {}).get("nodes") or []
-        last_commit = commit_nodes[0].get("commit") if commit_nodes else {}
-        ci_state = ((last_commit.get("statusCheckRollup") or {}).get("state")) or ""
-
-        comment_nodes = (pr.get("comments") or {}).get("nodes") or []
-        last_comment_time = comment_nodes[0].get("createdAt") if comment_nodes else ""
-
-        prs_fingerprint.append((
-            pr["number"],
-            pr.get("headRefOid"),
-            pr.get("mergeable"),
-            ci_state,
-            pr.get("updatedAt"),
-            last_comment_time,
-        ))
-    prs_fingerprint.sort()
-
-    issues_fingerprint = sorted(
-        (
-            i["number"],
-            i.get("updatedAt"),
-            tuple(sorted(
-                l.get("name") for l in ((i.get("labels") or {}).get("nodes") or []) if l and l.get("name")
-            )),
-            ((i.get("comments") or {}).get("nodes") or [{}])[0].get("createdAt") or "",
-        )
-        for i in gate_data["issues"]
+    parser.add_argument("--lock", action="store_true", help="Take a slot and tick lock; prints WORKER and TOKEN")
+    parser.add_argument("--unlock", action="store_true", help="End the tick: release its claims, lock, and slot")
+    parser.add_argument("--renew", action="store_true", help="Extend the lease; exit 4 if this tick lost it")
+    parser.add_argument("--force-unlock", action="store_true", help="Operator recovery: free --worker without proving ownership")
+    parser.add_argument("--token", default=None, help="Tick token printed by --lock (default: $DEVLOOPS_TOKEN)")
+    parser.add_argument("--session", default=None, help="Stable session ID (default: $DEVLOOPS_SESSION_ID, or detected)")
+    parser.add_argument(
+        "--pid",
+        type=int,
+        default=None,
+        help="PID that lives as long as the agent session; auto-detected if omitted",
     )
-
-    hasher = hashlib.sha256()
-    hasher.update(json.dumps({"prs": prs_fingerprint, "issues": issues_fingerprint}).encode("utf-8"))
-    return hasher.hexdigest()
-
-
-def find_actionable_backlog(
-    gate_data: dict,
-    me: str,
-    approved_label: str = contract.APPROVED,
-    *,
-    rejected_label: str = contract.REJECTED,
-    forge: Any = None,
-    skipped: dict | None = None,
-    policy: dict | None = None,
-    open_blockers_fn: Callable[..., list[int]] | None = None,
-    list_sub_issues_fn: Callable[..., list[int]] | None = None,
-) -> list[int]:
-    """Return open issues that match the shared worker-candidate filter (#66/#74).
-
-    Uses ``worker_candidates.exclusion_reason`` (approved, not rejected/excluded,
-    no other assignee, no open forge blockers, not a parent/epic). Also skips
-    issues an open PR already closes, and issues in ``skipped`` whose
-    ``updatedAt`` still matches. Forge reads (blockers, sub-issues) run only
-    after label/assignee/title checks pass. ``policy`` carries the scaffolding
-    candidate policy (epic #102).
-    """
-    from devloops_lib import worker_candidates
-
-    closing_prs: set[int] = set()
-    for pr in gate_data["prs"]:
-        if not pr:
-            continue
-        text = f"{pr.get('title') or ''} {pr.get('bodyText') or ''}"
-        closes = {int(n) for n in CLOSING_PATTERN.findall(text)}
-        closes |= {int(n) for n in BRANCH_ISSUE_PATTERN.findall(pr.get("headRefName") or "")}
-        closing_prs |= closes
-
-    actionable: list[int] = []
-    for issue in gate_data["issues"]:
-        if not issue:
-            continue
-        number = issue["number"]
-        if number in closing_prs:
-            continue
-        updated_at = str(issue.get("updatedAt") or "")
-        if worker_candidates.is_skipped(number, updated_at, skipped):
-            continue
-        title = str(issue.get("title") or "")
-        labels = {l.get("name") for l in ((issue.get("labels") or {}).get("nodes") or []) if l}
-        assignees = [
-            a.get("login")
-            for a in ((issue.get("assignees") or {}).get("nodes") or [])
-            if a and a.get("login")
-        ]
-        # Labels/assignees/title first; defer forge reads.
-        prelim = worker_candidates.exclusion_reason(
-            labels,
-            assignees,
-            me,
-            open_blocker_numbers=(),
-            sub_issue_numbers=(),
-            title=title,
-            approved_label=approved_label,
-            rejected_label=rejected_label,
-            policy=policy,
-        )
-        if prelim is not None:
-            continue
-        blockers: list[int] = []
-        subs: list[int] = []
-        if forge is not None:
-            blockers = worker_candidates.open_blocker_numbers(
-                forge, number, open_blockers_fn=open_blockers_fn
-            )
-            subs = worker_candidates.list_sub_issue_numbers(
-                forge, number, list_fn=list_sub_issues_fn
-            )
-        reason = worker_candidates.exclusion_reason(
-            labels,
-            assignees,
-            me,
-            open_blocker_numbers=blockers,
-            sub_issue_numbers=subs,
-            title=title,
-            approved_label=approved_label,
-            rejected_label=rejected_label,
-            policy=policy,
-        )
-        if reason is not None:
-            continue
-        actionable.append(number)
-    return sorted(actionable)
-
-
-def preflight_forge(
-    config: dict | None = None,
-    state: dict | None = None,
-    *,
-    remote_url: str | None = None,
-    probe_fn=None,
-) -> tuple[dict | None, bool]:
-    """Detect and persist the repository's forge at tick preflight (issue #45).
-
-    Returns ``(record, changed)``. Fails closed with ``ForgeDetectionError`` on
-    unknown, unsupported, or conflicting forges before any forge API call runs.
-    When running outside a git repo with default ``forge.type=auto`` and no
-    ``forge.url``, returns ``(None, False)`` so non-git test fixtures stay clean.
-    """
-    from devloops_lib.forge.detect import detect_forge, read_git_remote_url
-
-    cfg = config if config is not None else load_config()
-    forge_cfg = cfg.get("forge") or {}
-    cfg_type = str(forge_cfg.get("type") or "auto").strip().lower() or "auto"
-    cfg_url = str(forge_cfg.get("url") or "").strip()
-    cfg_remote = str(forge_cfg.get("remote") or "origin").strip() or "origin"
-
-    resolved_remote = remote_url if remote_url is not None else read_git_remote_url(cfg_remote)
-    if cfg_type == "auto" and not cfg_url and not resolved_remote:
-        return None, False
-
-    before = dict(state["forge"]) if (state is not None and isinstance(state.get("forge"), dict)) else None
-    record = detect_forge(cfg, state=state, remote_url=resolved_remote, probe_fn=probe_fn)
-    changed = before != record
-    return record, changed
-
-
-def preflight_decision(
-    config: dict | None = None,
-    state: dict | None = None,
-    *,
-    forge: Any = None,
-) -> tuple[str, list[int]]:
-    """Return (fingerprint, actionable approved backlog) from one GraphQL fetch.
-
-    The backlog makes the gate RUN even when the fingerprint is unchanged, so an
-    approved issue with no closing PR is not starved by a quiet repo. Uses the
-    shared worker-candidate filter (issue #66), including ``state["skipped"]``
-    and open forge blockers when a forge adapter is available. An idle tick
-    records the fingerprint as 'idleFingerprint' on exit; while candidate state keeps
-    matching it, the gate returns NOOP even with a backlog (issue #76).
-    """
-    gate_data = fetch_gate_data()
-    me = gh("api", "user", "--jq", ".login").strip()
-    cfg = config or load_config()
-    approved_label = contract.issue_label(cfg, "approved")
-    rejected_label = contract.issue_label(cfg, "rejected")
-    skipped = (state or {}).get("skipped") if isinstance(state, dict) else None
-    forge_obj = forge
-    if forge_obj is None:
-        # Fail closed: without a forge, open blockers cannot be read (#66 G1.1).
-        from devloops_lib.forge.detect import get_forge
-
-        forge_obj = get_forge(cfg, state=state)
-    return (
-        compute_fingerprint(gate_data, me),
-        find_actionable_backlog(
-            gate_data,
-            me,
-            approved_label,
-            rejected_label=rejected_label,
-            forge=forge_obj,
-            skipped=skipped if isinstance(skipped, dict) else None,
-            policy=candidate_policy(cfg),
-        ),
-    )
-
-
-def _clear_idle_memo(state: dict) -> None:
-    """Drop idle-memo fields so the next --lock is not pinned to NOOP."""
-    state.pop("idleFingerprint", None)
-    state.pop("idleFingerprintAt", None)
-
-
-def idle_memo_expired(
-    state: dict,
-    *,
-    now: float | None = None,
-    ttl_seconds: int | None = None,
-    config: dict | None = None,
-) -> bool:
-    """True when the idle memo is older than the issue-claim TTL (or has no timestamp).
-
-    Issue claims are not part of ``compute_fingerprint``; without an expiry the
-    memo would keep NOOPing after a foreign ``wip/issue-N`` claim becomes takeable.
-    A missing ``idleFingerprintAt`` is treated as expired so pre-TTL memos cannot
-    stick forever.
-    """
-    if not state.get("idleFingerprint"):
-        return False
-    recorded = state.get("idleFingerprintAt")
-    if not isinstance(recorded, (int, float)):
-        return True
-    ttl = ttl_seconds if ttl_seconds is not None else issue_claim_ttl_seconds(config or load_config())
-    return (now if now is not None else time.time()) - float(recorded) >= ttl
-
-
-def _maybe_auto_checkin(args: argparse.Namespace, loop: str) -> tuple[bool, Path | None, str | None]:
-    """When no agent id is set, claim a free slot before taking the tick lock."""
-    if os.environ.get(AGENT_ID_ENV) or getattr(args, "agent_id", None):
-        return False, None, None
-    if os.environ.get(TOKEN_ENV):
-        return False, None, None
-    if not args.lock:
-        return False, None, None
-    checkins = get_checkins_path(loop)
-    sess = session_key()
-    try:
-        slot = acquire_checkin(None, checkins, session=sess, holder=args.pid)
-    except CheckinError as exc:
-        sys.stderr.write(f"tick_gate check-in error: {exc}\n")
-        raise SystemExit(EXIT_BUSY) from exc
-    print(f"AGENT {slot}")
-    return True, checkins, sess
-
-
-def _release_auto_checkin(
-    checkins: Path | None,
-    sess: str | None,
-    slot: str | None,
-    holder_pid: int | None,
-) -> None:
-    if checkins is None:
-        return
-    release_checkin(slot or get_agent_id(), checkins, session=sess, holder=holder_pid)
-
-
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--loop", default="worker-loop", help="Loop name (default: worker-loop)")
-    parser.add_argument("--state-file", type=Path, default=None, help="Path to state.json")
-    add_agent_id_argument(parser)
-    parser.add_argument("--update", action="store_true", help="Update lastFingerprint in state.json after a successful tick")
-    parser.add_argument("--lock", action="store_true", help="Acquire tick.lock before exiting 0; prints TOKEN <token>")
-    parser.add_argument("--pid", type=int, default=None, help="Process ID of the tick owner to store in tick.lock")
-    parser.add_argument("--unlock", action="store_true", help="Release tick.lock owned by --token")
-    parser.add_argument("--renew", action="store_true", help="Renew tick.lock owned by --token; exits 4 (LOST) if not owned")
-    parser.add_argument("--token", default=None, help=f"Token printed by --lock (default: ${TOKEN_ENV})")
-    parser.add_argument("--force-unlock", action="store_true", help="Operator only: remove tick.lock whoever owns it")
-    args = parser.parse_args(argv)
-
-    checked_in = False
-    session = session_key()
-    checkins_path = get_checkins_path(args.loop)
-    auto_slot: str | None = None
-    holder_pid = resolve_holder_pid(args.pid)
-
-    try:
-        checked_in, _, _ = _maybe_auto_checkin(args, args.loop)
-        if checked_in:
-            auto_slot = get_agent_id()
-    except SystemExit:
-        raise
-
-    state_path = args.state_file or default_state_path(args.loop)
-    lock_path = state_path.parent / "tick.lock"
-    token = args.token or os.environ.get(TOKEN_ENV)
-    # A slot auto-assigned by --lock does not carry over to separate --unlock or
-    # --renew calls without DEVLOOPS_AGENT_ID (issue #79). The token is unique per
-    # lock, so resolve the slot-scoped lock by token instead of reporting LOST from
-    # the unscoped path. An explicit --state-file stays authoritative for state;
-    # otherwise state follows the resolved slot so --update writes where --lock
-    # recorded tickStartFingerprint.
-    if token and not os.environ.get(AGENT_ID_ENV) and not getattr(args, "agent_id", None):
-        if not token_holds_lock(lock_path, token):
-            resolved = _find_slot_lock_by_token(state_path, token)
-            if resolved is not None:
-                lock_path = resolved
-                if args.state_file is None:
-                    state_path = resolved.parent / "state.json"
-    # Under the wrapper, --lock and --unlock leave its lock in place.
-    wrapper_held = held_by_wrapper(lock_path)
-
-    def _finish_checkin() -> None:
-        _release_auto_checkin(checkins_path, session, auto_slot, holder_pid)
-
-    def _emit_token(tick_token: str | None) -> None:
-        if not tick_token:
-            return
-        print(f"TOKEN {tick_token}")
-        if not wrapper_held and args.lock:
-            from devloops_lib.lock_heartbeat import resolve_parent_pid, start_detached
-
-            start_detached(lock_path, tick_token, parent_pid=resolve_parent_pid(args.pid))
-
-    def _exit_busy() -> None:
-        _finish_checkin()
-        print(f"BUSY ({describe_lock(lock_path)})")
-        sys.exit(EXIT_BUSY)
-
-    from devloops_lib.lock_heartbeat import stop_heartbeat
+    args = parser.parse_args()
+    token = args.token or os.environ.get("DEVLOOPS_TOKEN") or os.environ.get(lease.INHERITED_TOKEN_ENV)
 
     try:
         if args.force_unlock:
-            stop_heartbeat(lock_path)
-            release_lock(lock_path)
-            print("UNLOCKED (forced by operator)")
+            if not args.worker:
+                sys.exit("--force-unlock requires --worker")
+            # the dead run's heartbeat must go before its slot record,
+            # or it keeps renewing a lease nobody can see any more.
+            lease_heartbeat.stop(args.worker)
+            worker_slots.force_release_lease(args.worker)
+            print(f"FORCE UNLOCKED {args.worker}")
             sys.exit(EXIT_RUN)
 
         if args.renew:
-            if not token:
-                sys.stderr.write(f"--renew needs the token printed by --lock (--token or ${TOKEN_ENV})\n")
-                sys.exit(EXIT_ERROR)
-            if renew_lock(lock_path, token):
-                print("RENEWED")
+            worker = args.worker or os.environ.get("DEVLOOPS_WORKER") or (token and worker_slots.find_worker_by_token(token))
+            if worker and token and lease.renew(worker, token):
+                print(f"RENEWED {worker}")
                 sys.exit(EXIT_RUN)
-            print(f"LOST ({describe_lock(lock_path)})")
-            sys.exit(EXIT_LOST)
+            print(f"LEASE LOST: {worker or 'this tick'} is not held by this token; stop working")
+            sys.exit(EXIT_LEASE_LOST)
 
-        if args.unlock and not wrapper_held:
-            if not token:
-                sys.stderr.write(
-                    f"--unlock needs the token printed by --lock (--token or ${TOKEN_ENV}); "
-                    "an operator can use --force-unlock\n"
-                )
-                sys.exit(EXIT_ERROR)
-            # Renewing (not just reading the token) keeps the lock live for a TTL, so
-            # nobody can reclaim it between this check and the state write below.
-            # Stop the heartbeat only after ownership is confirmed: a LOST unlock
-            # must not kill the new owner's renewer (macOS CI flake on #78 / TTL=1).
-            if not renew_lock(lock_path, token):
-                # A tick that lost its lock must not write the slot's state either.
-                print(f"LOST ({describe_lock(lock_path)})")
-                sys.exit(EXIT_LOST)
-            stop_heartbeat(lock_path)
-
-        if args.update or args.unlock:
-            try:
-                state = load_state(state_path)
-                tick_start_fp = state.pop("tickStartFingerprint", None)
-                if args.update and tick_start_fp is not None:
-                    # Idle end: memoize the fingerprint of the candidate state so the
-                    # next --lock gives NOOP even when an approved backlog is still
-                    # listed (#76). The next --lock re-checks the fingerprint against
-                    # GitHub, so any change still wakes the gate. idleFingerprintAt
-                    # bounds the memo to the issue-claim TTL so an expired foreign
-                    # claim can wake the gate even when PR/issue fingerprint is stable.
-                    state["lastFingerprint"] = tick_start_fp
-                    state["idleFingerprint"] = tick_start_fp
-                    state["idleFingerprintAt"] = time.time()
-                    print(f"UPDATED: {tick_start_fp[:12]}")
-                elif tick_start_fp is None:
-                    # No fingerprint was recorded for this tick (e.g. a current-work
-                    # tick, or --update without a preceding --lock): it cannot be
-                    # memoized, so drop any stale memo rather than risk a stuck NOOP.
-                    _clear_idle_memo(state)
-                else:
-                    # Non-idle end (--unlock without --update): clear the idle memo so
-                    # the next --lock is not pinned to NOOP after real work.
-                    _clear_idle_memo(state)
-                if tick_start_fp is not None or state_path.is_file():
-                    save_state(state_path, state)
-            finally:
-                # The lock is released even if the state update fails.
-                if args.unlock:
-                    if wrapper_held:
-                        print("LOCK KEPT (held by devloops tick)")
-                    else:
-                        release_lock(lock_path, token=token)
-                        print("UNLOCKED")
-                        _finish_checkin()
-            sys.exit(EXIT_RUN)
-
-        if check_lock(lock_path) and not wrapper_held:
-            _exit_busy()
+        if args.unlock:
+            sys.exit(_finish_tick(args, token))
 
         if args.lock:
-            from devloops_lib.config import find_project_root
-            from devloops_lib.doctor import find_skill_stamp_problems
-            installed_skills = find_project_root() / ".agents" / "skills"
-            if installed_skills.is_dir():
-                stamp_problems = find_skill_stamp_problems(installed_skills)
-                if stamp_problems:
-                    sys.stderr.write(
-                        f"tick_gate error: {'; '.join(stamp_problems)}. "
-                        "Run `devloops install --update` to sync installed skills.\n"
-                    )
-                    sys.exit(EXIT_ERROR)
+            sys.exit(_lock_and_gate(args))
 
-        if args.loop != "worker-loop":
-            # The fingerprint gate is the worker's; other loops only take the lock here.
-            tick_token = take_tick_lock(lock_path, args.loop, pid=holder_pid) if args.lock else None
-            if args.lock and tick_token is None:
-                _exit_busy()
-            print(f"RUN ({args.loop} has no fingerprint gate)")
-            _emit_token(tick_token)
-            sys.exit(EXIT_RUN)
+        # Plain check: report without taking anything.
+        worker = worker_state.worker_name(args.worker)
+        if worker_slots.is_live(worker):
+            print(f"BUSY reason=slot-held ({worker} belongs to a live run)")
+            sys.exit(EXIT_BUSY)
+        code, message = _gate(worker)
+        print(message)
+        sys.exit(code)
 
-        state = load_state(state_path)
-        _, forge_changed = preflight_forge(state=state)
-        if forge_changed:
-            save_state(state_path, state)
-
-        # If currently implementing an issue or branch, always run
-        if state.get("current"):
-            tick_token = None
-            if args.lock:
-                tick_token = take_tick_lock(lock_path, args.loop, pid=holder_pid)
-                if tick_token is None:
-                    _exit_busy()
-            print("RUN (current work in progress)")
-            _emit_token(tick_token)
-            sys.exit(EXIT_RUN)
-
-        fp, backlog = preflight_decision(state=state)
-        last_fp = state.get("lastFingerprint")
-
-        if last_fp and last_fp == fp and not backlog:
-            _finish_checkin()
-            print("NOOP (no changes)")
-            sys.exit(EXIT_NOOP)
-
-        # A previous idle tick memoized this fingerprint: the backlog still lists
-        # candidates, but their state has not changed since, so waking the tick
-        # again would only re-read the same issues (#76). Any fingerprint change
-        # falls through and wakes the gate. An expired memo (past issue-claim TTL,
-        # or missing idleFingerprintAt) is cleared so a takeable claim can RUN.
-        idle_fp = state.get("idleFingerprint")
-        if idle_fp and idle_fp == fp:
-            if idle_memo_expired(state):
-                _clear_idle_memo(state)
-                save_state(state_path, state)
-            else:
-                _finish_checkin()
-                print("NOOP (idle memo: candidate state unchanged)")
-                sys.exit(EXIT_NOOP)
-
-        # State changed (or approved backlog waiting): acquire lock if requested, but DO NOT save lastFingerprint yet.
-        # lastFingerprint must be saved only after a successful tick via --update.
-        tick_token = None
-        if args.lock:
-            tick_token = take_tick_lock(lock_path, args.loop, pid=holder_pid)
-            if tick_token is None:
-                _exit_busy()
-            state["tickStartFingerprint"] = fp
-            save_state(state_path, state)
-        if last_fp and last_fp == fp:
-            print(f"RUN (approved backlog waiting: #{', #'.join(map(str, backlog))})")
-        else:
-            print(f"RUN (changes detected: {fp[:12]})")
-        _emit_token(tick_token)
-        sys.exit(EXIT_RUN)
-
-    except GhError as e:
-        stop_heartbeat(lock_path)
-        _finish_checkin()
-        sys.stderr.write(f"tick_gate GitHub CLI error: {e}\n")
+    except lease.HeartbeatFailed as e:
+        # The tick would run on a lease nobody can renew; fail instead.
+        sys.stderr.write(f"tick_gate heartbeat error: {e}\n")
+        sys.exit(EXIT_ERROR)
+    except ForgeError as e:
+        sys.stderr.write(f"tick_gate forge error: {e}\n")
+        sys.exit(EXIT_ERROR)
+    except worker_state.StateFileCorrupt as e:
+        # Never write over a state file we failed to read.
+        sys.stderr.write(f"tick_gate state file error: {e}\n")
         sys.exit(EXIT_ERROR)
     except Exception as e:
-        stop_heartbeat(lock_path)
-        _finish_checkin()
         sys.stderr.write(f"tick_gate unexpected error: {e}\n")
         sys.exit(EXIT_ERROR)
 

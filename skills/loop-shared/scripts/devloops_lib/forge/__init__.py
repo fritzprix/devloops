@@ -1,8 +1,8 @@
-"""Forge adapter seam (issue #44).
+"""Forge adapter seam.
 
 `Forge` is the protocol every forge backend implements; `GitHubForge` is the
 behavior-preserving adapter over the `gh` CLI. Normalized models carry only the
-fields devloops reads, so a second forge (see #46) can plug in without touching
+fields devloops reads, so a second forge can plug in without touching
 loop logic. Stdlib-only, Python 3.8 floor.
 """
 from __future__ import annotations
@@ -33,12 +33,10 @@ from devloops_lib.forge.models import (
     CI_SUCCESS,
     AuthStatus,
     CiSummary,
-    GateSnapshot,
     Issue,
     PrComment,
     PullRequest,
     RepoRef,
-    ReviewThread,
 )
 
 __all__ = [
@@ -60,12 +58,10 @@ __all__ = [
     "register_forge_adapter",
     "AuthStatus",
     "CiSummary",
-    "GateSnapshot",
     "Issue",
     "PrComment",
     "PullRequest",
     "RepoRef",
-    "ReviewThread",
     "CI_SUCCESS",
     "CI_FAILURE",
     "CI_PENDING",

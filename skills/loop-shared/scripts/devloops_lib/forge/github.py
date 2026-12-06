@@ -1,6 +1,5 @@
-"""GitHub forge adapter over the ``gh`` CLI (issue #44).
+"""GitHub forge adapter over the ``gh`` CLI.
 
-A behavior-preserving port of the 24 ``gh`` call sites this module replaces.
 The subprocess boundary is a single injectable callable ``run(args) -> stdout``
 (raises ``GhError`` on failure), defaulting to ``devloops_lib.gh.gh``; the
 contract suite in ``tests/forge_contract.py`` stubs ``gh`` at this level.
@@ -11,113 +10,29 @@ import json
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from devloops_lib.forge.base import ForgeError  # noqa: F401  (re-export for callers)
+from devloops_lib import ci_checks
 from devloops_lib.forge.models import (
-    CI_FAILURE,
-    CI_NONE,
-    CI_PENDING,
-    CI_SUCCESS,
     AuthStatus,
     Blocker,
     CiSummary,
-    GateSnapshot,
     Issue,
     PrComment,
     PullRequest,
     RepoRef,
-    ReviewThread,
 )
 from devloops_lib.gh import GhError, gh
-
-# Same check-state enums devloops_lib.pr_status defined before the adapter existed.
-FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
-PENDING = {"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "EXPECTED", "REQUESTED"}
-
-# Byte-identical to pr_status.THREADS_QUERY so the migration cannot change results.
-THREADS_QUERY = """
-query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      reviewThreads(first: 100, after: $cursor) {
-        pageInfo {
-          hasNextPage
-          endCursor
-        }
-        nodes {
-          id isResolved isOutdated path line
-          comments(first: 1) { nodes { author { login } body url } }
-        }
-      }
-    }
-  }
-}
-"""
-
-# Byte-identical to tick_gate.GRAPHQL_GATE_QUERY so gate fingerprints stay stable.
-GRAPHQL_GATE_QUERY = """
-query($prQuery: String!, $prLimit: Int!, $owner: String!, $name: String!, $issueLimit: Int!) {
-  search(query: $prQuery, type: ISSUE, first: $prLimit) {
-    nodes {
-      ... on PullRequest {
-        number
-        headRefOid
-        mergeable
-        updatedAt
-        isDraft
-        author { login }
-        title
-        bodyText
-        headRefName
-        commits(last: 1) {
-          nodes {
-            commit {
-              statusCheckRollup {
-                state
-              }
-            }
-          }
-        }
-        comments(last: 1) {
-          nodes {
-            createdAt
-          }
-        }
-      }
-    }
-  }
-  repository(owner: $owner, name: $name) {
-    issues(first: $issueLimit, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
-        number
-        title
-        updatedAt
-        labels(first: 20) { nodes { name } }
-        assignees(first: 10) { nodes { login } }
-        comments(last: 1) {
-          nodes {
-            createdAt
-          }
-        }
-      }
-    }
-  }
-}
-"""
 
 _ISSUE_JSON = "number,title,labels,assignees,body,state,url,createdAt,updatedAt"
 _PR_LIST_JSON = (
     "number,title,url,headRefName,headRefOid,baseRefName,isDraft,mergeable,"
-    "reviewDecision,updatedAt,labels,author,body,closingIssuesReferences"
+    "updatedAt,labels,author,body,mergedAt"
 )
 _PR_VIEW_JSON = (
     "number,title,url,headRefName,headRefOid,baseRefName,isDraft,mergeable,"
-    "mergeStateStatus,reviewDecision,statusCheckRollup,commits,comments,body,updatedAt"
+    "statusCheckRollup,labels,author,body,updatedAt,mergedAt"
 )
 
 _MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
-
-
-def _check_state(check: Dict[str, Any]) -> str:
-    return (check.get("conclusion") or check.get("state") or check.get("status") or "").upper()
 
 
 def _label_names(labels: Any) -> Tuple[str, ...]:
@@ -301,7 +216,7 @@ class GitHubForge:
         return flag
 
     def merge_pr(self, number: int, expected_head_sha: str) -> None:
-        """Merge PR #number only if its head commit matches expected_head_sha (#109)."""
+        """Merge PR #number only if its head commit matches expected_head_sha."""
         if not expected_head_sha or not expected_head_sha.strip():
             raise ForgeError("merge_pr requires a non-empty expected_head_sha")
         merge_flag = self._default_merge_flag()
@@ -330,122 +245,49 @@ class GitHubForge:
             body=p.get("body") or "",
             updated_at=p.get("updatedAt") or "",
             labels=_label_names(p.get("labels")),
-            merge_state=p.get("mergeStateStatus"),
-            review_decision=p.get("reviewDecision"),
+            merged_at=p.get("mergedAt") or "",
             raw=p,
         )
 
-    @staticmethod
-    def _check_run_ts(c: Dict[str, Any]) -> str:
-        for field in ("startedAt", "createdAt", "completedAt"):
-            val = str(c.get(field) or "")
-            if val and not val.startswith("0001-01-01"):
-                return val
-        return ""
-
     def ci_status(self, pr: PullRequest, *, required_checks: Sequence[str] = ()) -> CiSummary:
-        checks = pr.raw.get("statusCheckRollup") or []
-        req_set = set(required_checks)
-        latest_req: Dict[str, tuple[str, int, Dict[str, Any]]] = {}
-        if req_set:
-            for idx, c in enumerate(checks):
-                name = c.get("name") or c.get("context")
-                if not name or name not in req_set:
-                    continue
-                ts = self._check_run_ts(c)
-                key = (ts, idx)
-                prev = latest_req.get(name)
-                if prev is None or key >= (prev[0], prev[1]):
-                    latest_req[name] = (ts, idx, c)
-        effective: List[Dict[str, Any]] = []
-        seen_req: set[str] = set()
-        for c in checks:
-            name = c.get("name") or c.get("context")
-            if name and name in req_set:
-                if name not in seen_req:
-                    seen_req.add(name)
-                    effective.append(latest_req[name][2])
-            else:
-                effective.append(c)
+        checks = ci_checks.effective_checks(pr.raw.get("statusCheckRollup") or [])
+        return ci_checks.summarize(checks, tuple(required_checks))
 
-        failing = [c.get("name") or c.get("context") for c in effective if _check_state(c) in FAILED]
-        pending = [c.get("name") or c.get("context") for c in effective if _check_state(c) in PENDING]
-        missing = [
-            name
-            for name in required_checks
-            if (name not in latest_req or _check_state(latest_req[name][2]) != "SUCCESS")
-            and name not in failing
-            and name not in pending
-        ]
-        if missing:
-            pending = [*pending, *missing]
-        if failing:
-            state = CI_FAILURE
-        elif pending:
-            state = CI_PENDING
-        elif checks:
-            state = CI_SUCCESS
-        else:
-            state = CI_NONE
-        return CiSummary(state=state, failing=failing, pending=pending)
-
-    def unresolved_review_threads(self, pr: PullRequest) -> List[ReviewThread]:
-        ref = self.repo_ref()
-        threads: List[ReviewThread] = []
-        cursor = None
-        while True:
-            args = [
-                "api", "graphql",
-                "-f", f"query={THREADS_QUERY}",
-                "-F", f"owner={ref.owner}",
-                "-F", f"name={ref.name}",
-                "-F", f"number={pr.number}",
-            ]
-            if cursor:
-                args.extend(["-F", f"cursor={cursor}"])
-            raw = json.loads(self._api(*args))
-            section = (
-                (raw.get("data") or {}).get("repository", {}).get("pullRequest", {}).get("reviewThreads")
-                or {}
-            )
-            for node in section.get("nodes") or []:
-                if node.get("isResolved"):
-                    continue
-                first = ((node.get("comments") or {}).get("nodes") or [{}])[0]
-                threads.append(ReviewThread(
-                    thread_id=node["id"],
-                    path=node.get("path") or "",
-                    line=node.get("line"),
-                    author=(first.get("author") or {}).get("login"),
-                    body=first.get("body") or "",
-                    url=first.get("url"),
-                    outdated=bool(node.get("isOutdated")),
-                ))
-            page_info = section.get("pageInfo") or {}
-            if not page_info.get("hasNextPage"):
-                break
-            cursor = page_info.get("endCursor")
-        return threads
-
-    def list_pr_comments(self, number: int) -> List[PrComment]:
-        data = json.loads(self._call("pr", "view", str(number), "--json", "comments"))
-        out: List[PrComment] = []
-        for c in data.get("comments") or []:
-            out.append(PrComment(
-                author=_login(c.get("author")),
-                created_at=c.get("createdAt") or "",
+    def list_comments(self, number: int) -> List[PrComment]:
+        """Issue and PR comments through the issues API, which also reports
+        ``author_association``."""
+        owner, repo = self._owner_repo()
+        out = self._api(
+            "api", "--paginate", f"repos/{owner}/{repo}/issues/{number}/comments",
+            "--jq", ".[] | {user: .user.login, created_at, body, html_url, author_association}",
+        )
+        comments: List[PrComment] = []
+        for line in (out or "").splitlines():
+            if not line.strip():
+                continue
+            c = json.loads(line)
+            comments.append(PrComment(
+                author=c.get("user") or "",
+                created_at=c.get("created_at") or "",
                 body=c.get("body") or "",
-                url=c.get("url"),
+                url=c.get("html_url"),
+                association=c.get("author_association") or "",
             ))
-        return out
+        return comments
 
-    def post_pr_comment(self, number: int, body: str) -> None:
-        self._call("pr", "comment", str(number), "--body", body)
+    def post_comment(self, number: int, body: str) -> None:
+        owner, repo = self._owner_repo()
+        self._api("api", f"repos/{owner}/{repo}/issues/{number}/comments", "-X", "POST", "-f", f"body={body}")
 
-    def post_issue_comment(self, number: int, body: str) -> None:
-        self._call("issue", "comment", str(number), "--body", body)
+    def reopened_at(self, number: int) -> List[str]:
+        owner, repo = self._owner_repo()
+        out = self._api(
+            "api", "--paginate", f"repos/{owner}/{repo}/issues/{number}/events",
+            "--jq", '.[] | select(.event == "reopened") | .created_at',
+        )
+        return [line.strip() for line in (out or "").splitlines() if line.strip()]
 
-    # -- issue dependencies (issue #65) ------------------------------------
+    # -- issue dependencies ------------------------------------
 
     def _owner_repo(self) -> Tuple[str, str]:
         """Owner/name for `gh api` calls, which do not accept --repo."""
@@ -461,7 +303,7 @@ class GitHubForge:
         return owner, name
 
     def list_sub_issues(self, number: int) -> List[int]:
-        """Child issue numbers via ``GET .../issues/{n}/sub_issues`` (issue #74)."""
+        """Child issue numbers via ``GET .../issues/{n}/sub_issues``."""
         owner, repo = self._owner_repo()
         try:
             out = self._api(
@@ -533,7 +375,7 @@ class GitHubForge:
         return data
 
     def add_blocker(self, number: int, blocker_number: int) -> None:
-        # Owner decision (#91): no PR numbers, no body-line fallback.
+        # GitHub dependencies are issue-only: no PR numbers, no body-line fallback.
         self._reject_pr_dependency(number, "target")
         blocker = self._reject_pr_dependency(blocker_number, "blocker")
         if any(b.number == blocker_number for b in self.blocked_by(number)):
@@ -557,9 +399,6 @@ class GitHubForge:
             args.extend(["--head", head])
         return self._call(*args).strip()
 
-    def update_branch(self, number: int) -> None:
-        self._call("pr", "update-branch", str(number))
-
     def ensure_label(self, name: str, *, color: str = "ededed", description: str = "") -> None:
         args = ["label", "create", name, "--color", color.lstrip("#"), "--force"]
         if description:
@@ -571,27 +410,3 @@ class GitHubForge:
 
     def ci_rerun_failed(self, target: str) -> None:
         self._call("run", "rerun", str(target), "--failed")
-
-    # -- gate / refs --------------------------------------------------------
-
-    def gate_snapshot(self, pr_limit: int = 100, issue_limit: int = 100) -> GateSnapshot:
-        ref = self.repo_ref()
-        pr_query = f"repo:{ref.full_name} is:pr is:open"
-        raw = json.loads(self._api(
-            "api", "graphql",
-            "-f", f"query={GRAPHQL_GATE_QUERY}",
-            "-F", f"prQuery={pr_query}",
-            "-F", f"owner={ref.owner}",
-            "-F", f"name={ref.name}",
-            "-F", f"prLimit={pr_limit}",
-            "-F", f"issueLimit={issue_limit}",
-        ))
-        data = raw.get("data", {})
-        return GateSnapshot(
-            prs=data.get("search", {}).get("nodes") or [],
-            issues=(data.get("repository") or {}).get("issues", {}).get("nodes") or [],
-            raw=raw,
-        )
-
-    def pr_head_ref(self, number: int) -> str:
-        return f"refs/pull/{number}/head"

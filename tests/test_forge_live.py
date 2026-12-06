@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live integration tests against a local Forgejo or Gitea container (issue #48).
+"""Live integration tests against a local Forgejo or Gitea container.
 
 Runs the shared ``ForgeContract`` suite (from ``tests/forge_contract.py``) plus
 live forge detection and ``doctor.check_forge`` against a real Forgejo or Gitea
@@ -11,22 +11,17 @@ from __future__ import annotations
 import base64
 import json
 import os
-import sys
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
 
 from devloops_lib import doctor  # noqa: E402
-from devloops_lib.forge import CI_FAILURE, CI_NONE, CI_SUCCESS  # noqa: E402
-from devloops_lib.forge.detect import detect_forge, probe_forge  # noqa: E402
+from devloops_lib.forge import CI_FAILURE, CI_NONE, CI_PENDING, CI_SUCCESS  # noqa: E402
+from devloops_lib.forge.detect import detect_forge, get_forge, probe_forge  # noqa: E402
 from devloops_lib.forge.gitea import ForgejoForge, GiteaForge  # noqa: E402
 from tests.forge_contract import NAME, OWNER, USER, ForgeContract  # noqa: E402
 
@@ -244,25 +239,29 @@ class TestLiveForgeContract(ForgeContract):
     def test_ci_status_none(self) -> None:
         assert self.forge.ci_status(self.forge.get_pr(self.meta["pr_none"])).state == CI_NONE
 
-    def test_unresolved_review_threads_paginates(self) -> None:
-        threads = self.forge.unresolved_review_threads(self.forge.get_pr(self.meta["pr_fail"]))
-        assert isinstance(threads, list)
+    def test_ci_status_required_checks_only(self) -> None:
+        pr = self.forge.get_pr(self.meta["pr_fail"])
+        assert self.forge.ci_status(pr, required_checks=["test"]).state == CI_PENDING
+        assert self.forge.ci_status(pr, required_checks=["missing"]).state == CI_PENDING
 
-    def test_pr_comments_roundtrip(self) -> None:
+    def test_list_merged_prs(self) -> None:
+        assert self.forge.list_prs(state="merged") == []
+
+    def test_comments_roundtrip_on_pr_and_issue(self) -> None:
         pr_num = self.meta["pr_fail"]
-        before = self.forge.list_pr_comments(pr_num)
+        before = self.forge.list_comments(pr_num)
         assert [c.body for c in before] == ["hello"]
         assert before[0].author == USER
-        self.forge.post_pr_comment(pr_num, "worker-loop: note")
-        after = self.forge.list_pr_comments(pr_num)
+        self.forge.post_comment(pr_num, "worker-loop: note")
+        after = self.forge.list_comments(pr_num)
         assert len(after) == len(before) + 1
         assert after[-1].body == "worker-loop: note"
 
-    def test_gate_snapshot(self) -> None:
-        snap = self.forge.gate_snapshot()
-        assert {p["number"] for p in snap.prs} == {self.meta["pr_fail"], self.meta["pr_ok"], self.meta["pr_none"]}
-        assert {i["number"] for i in snap.issues} == {1, 2}
-
+    def test_reopened_at(self) -> None:
+        assert self.forge.reopened_at(1) == []
+        _api("PATCH", f"/repos/{OWNER}/{NAME}/issues/2", {"state": "closed"})
+        _api("PATCH", f"/repos/{OWNER}/{NAME}/issues/2", {"state": "open"})
+        assert len(self.forge.reopened_at(2)) == 1
 
 def test_live_detection_and_doctor() -> None:
     """Prove Forgejo-before-Gitea detection ordering and doctor check against live server."""
@@ -285,4 +284,4 @@ def test_live_detection_and_doctor() -> None:
     assert state["forge"]["type"] == LIVE_TYPE
     assert LIVE_TOKEN not in json.dumps(state)
 
-    assert doctor.check_forge(cfg, remote_url=remote_url) is True
+    assert doctor.check_forge(cfg, True, get_forge=lambda c: get_forge(c, remote_url=remote_url)) is True

@@ -1,143 +1,93 @@
 #!/usr/bin/env python3
-"""Tests for doctor.py diagnostic checks."""
-import contextlib
+"""Tests for doctor.py: config init, skills layout, forge auth, and labels."""
 import io
-import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import MagicMock, patch
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
 
 from devloops_lib import doctor
+from devloops_lib.config import CONFIG_NAME, DEFAULT_CONFIG
+from devloops_lib.forge.models import AuthStatus
+from devloops_lib.markers import LABELS
 
 
-class DoctorTest(unittest.TestCase):
-    @patch("devloops_lib.doctor.subprocess.run")
-    def test_check_success(self, mock_run):
-        mock_run.return_value = MagicMock(returncode=0, stdout="v1.0.0", stderr="")
-        self.assertTrue(doctor.check("test-cmd", ["dummy"]))
+class LabelForge:
+    def __init__(self, labels=(), auth=True):
+        self.labels = set(labels)
+        self.auth = auth
 
-    @patch("devloops_lib.doctor.subprocess.run")
-    def test_check_failure(self, mock_run):
-        mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="error occurred")
-        self.assertFalse(doctor.check("test-cmd", ["dummy"]))
+    def auth_check(self):
+        return AuthStatus(ok=self.auth, output="logged in" if self.auth else "not logged in")
 
-    @patch("devloops_lib.doctor.subprocess.run")
-    def test_check_file_not_found(self, mock_run):
-        mock_run.side_effect = FileNotFoundError()
-        self.assertFalse(doctor.check("nonexistent", ["nonexistent"]))
+    def list_labels(self):
+        return sorted(self.labels)
 
-    @patch("devloops_lib.doctor.urllib.request.urlopen")
-    def test_check_network_success(self, mock_urlopen):
-        mock_resp = MagicMock()
-        mock_resp.status = 200
-        mock_resp.__enter__.return_value = mock_resp
-        mock_urlopen.return_value = mock_resp
-        self.assertTrue(doctor.check_network())
-        self.assertEqual(mock_urlopen.call_args.kwargs.get("timeout"), doctor.NETWORK_TIMEOUT_SECONDS)
-
-    @patch("devloops_lib.doctor.urllib.request.urlopen")
-    def test_check_network_failure(self, mock_urlopen):
-        mock_urlopen.side_effect = Exception("network unreachable")
-        self.assertFalse(doctor.check_network())
-
-    @patch("devloops_lib.doctor.urllib.request.urlopen")
-    def test_check_network_rate_limit_403(self, mock_urlopen):
-        mock_urlopen.side_effect = doctor.urllib.error.HTTPError("https://api.github.com", 403, "rate limit", {}, None)
-        self.assertTrue(doctor.check_network())
-
-    @patch("devloops_lib.doctor.urllib.request.urlopen")
-    def test_check_network_rate_limit_429(self, mock_urlopen):
-        mock_urlopen.side_effect = doctor.urllib.error.HTTPError("https://api.github.com", 429, "too many requests", {}, None)
-        self.assertTrue(doctor.check_network())
-
-    @patch("devloops_lib.doctor.urllib.request.urlopen")
-    def test_check_network_http_500_failure(self, mock_urlopen):
-        mock_urlopen.side_effect = doctor.urllib.error.HTTPError("https://api.github.com", 500, "internal server error", {}, None)
-        self.assertFalse(doctor.check_network())
-
-    @patch("devloops_lib.doctor.subprocess.run")
-    def test_check_push_permission_success(self, mock_run):
-        mock_run.return_value = MagicMock(returncode=0, stderr="")
-        self.assertTrue(doctor.check_push_permission())
-
-    @patch("devloops_lib.doctor.subprocess.run")
-    def test_check_push_permission_non_fast_forward(self, mock_run):
-        mock_run.return_value = MagicMock(returncode=1, stderr="[rejected] (non-fast-forward)")
-        self.assertTrue(doctor.check_push_permission())
-
-    @patch("devloops_lib.doctor.subprocess.run")
-    def test_check_push_permission_failure(self, mock_run):
-        mock_run.return_value = MagicMock(returncode=1, stderr="fatal: remote error: access denied")
-        self.assertFalse(doctor.check_push_permission())
+    def ensure_label(self, name, *, color="ededed", description=""):
+        self.labels.add(name)
 
 
-class DoctorSkillInstallTest(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.tmp_dir = Path(tmp.name).resolve()
+def quiet(fn, *args, **kwargs):
+    out = io.StringIO()
+    with redirect_stdout(out):
+        result = fn(*args, **kwargs)
+    return result, out.getvalue()
 
-    def _project(self) -> Path:
-        project = self.tmp_dir / "project"
-        (project / ".git").mkdir(parents=True)
-        return project
 
-    def _skill_lib(self, skills_dir: Path, skill: str, content: bytes) -> None:
-        lib = skills_dir / skill / "scripts" / "devloops_lib"
-        lib.mkdir(parents=True)
-        (lib / "config.py").write_bytes(content)
+class ForgeCheckTest(unittest.TestCase):
+    def check(self, forge, ensure=False):
+        return quiet(doctor.check_forge, DEFAULT_CONFIG, ensure, get_forge=lambda cfg: forge)
 
-    def test_init_creates_config_in_project_root(self):
-        project = self._project()
-        template = self.tmp_dir / "template.yaml"
-        template.write_text("project:\n  repo: owner/name\n", encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()):
-            code = doctor.init_config(template, start_dir=project)
-        self.assertEqual(code, 0)
-        self.assertEqual((project / doctor.CONFIG_NAME).read_text(encoding="utf-8"), template.read_text(encoding="utf-8"))
+    def test_missing_labels_fail_and_name_the_fix(self):
+        ok, out = self.check(LabelForge(["approved"]))
+        self.assertFalse(ok)
+        self.assertIn("needs-owner", out)
+        self.assertIn("doctor.py --labels", out)
 
-    def test_init_keeps_existing_config(self):
-        project = self._project()
-        config = project / doctor.CONFIG_NAME
-        config.write_text("# mine\n", encoding="utf-8")
-        template = self.tmp_dir / "template.yaml"
-        template.write_text("# template\n", encoding="utf-8")
-        with contextlib.redirect_stdout(io.StringIO()):
-            code = doctor.init_config(template, start_dir=project)
-        self.assertEqual(code, 0)
-        self.assertEqual(config.read_text(encoding="utf-8"), "# mine\n")
+    def test_labels_flag_creates_the_missing_labels(self):
+        forge = LabelForge(["approved"])
+        ok, _ = self.check(forge, ensure=True)
+        self.assertTrue(ok)
+        self.assertEqual(forge.labels, set(LABELS))
 
-    def test_init_without_template_fails(self):
-        project = self._project()
-        with contextlib.redirect_stderr(io.StringIO()):
-            code = doctor.init_config(self.tmp_dir / "missing.yaml", start_dir=project)
-        self.assertEqual(code, 1)
-        self.assertFalse((project / doctor.CONFIG_NAME).exists())
+    def test_auth_failure_fails(self):
+        self.assertFalse(self.check(LabelForge(LABELS, auth=False))[0])
 
-    def test_shared_skill_lib_found(self):
-        skills_dir = self.tmp_dir / "skills"
-        self._skill_lib(skills_dir, "loop-shared", b"x = 1\n")
-        (skills_dir / "worker-loop").mkdir()
-        (skills_dir / "unrelated-skill").mkdir()
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertTrue(doctor.check_skill_libs(skills_dir))
+    def test_detection_error_fails(self):
+        def boom(cfg):
+            raise RuntimeError("no remote")
+        ok, out = quiet(doctor.check_forge, DEFAULT_CONFIG, False, get_forge=boom)
+        self.assertFalse(ok)
+        self.assertIn("no remote", out)
 
-    def test_missing_shared_skill_fails(self):
-        skills_dir = self.tmp_dir / "skills"
-        (skills_dir / "worker-loop").mkdir(parents=True)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertFalse(doctor.check_skill_libs(skills_dir))
-        self.assertIn("loop-shared", out.getvalue())
 
-    def test_skill_template_path(self):
-        skill_dir = self.tmp_dir / "worker-loop"
-        self.assertEqual(doctor.config_template(skill_dir), skill_dir / "assets" / doctor.CONFIG_NAME)
+class LayoutTest(unittest.TestCase):
+    def test_skills_side_by_side(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in doctor.SKILLS[:-1]:
+                (root / name).mkdir()
+                (root / name / "SKILL.md").write_text("x", encoding="utf-8")
+            ok, out = quiet(doctor.check_skills, root)
+            self.assertFalse(ok)
+            self.assertIn("qa-loop", out)
+            (root / "qa-loop").mkdir()
+            (root / "qa-loop" / "SKILL.md").write_text("x", encoding="utf-8")
+            self.assertTrue(quiet(doctor.check_skills, root)[0])
+
+    def test_the_repository_layout_passes(self):
+        self.assertTrue(quiet(doctor.check_skills)[0])
+
+    def test_init_copies_the_template_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".git").mkdir()
+            quiet(doctor.init_config, root)
+            dest = root / CONFIG_NAME
+            self.assertTrue(dest.is_file())
+            dest.write_text("project:\n  base_branch: dev\n", encoding="utf-8")
+            quiet(doctor.init_config, root)
+            self.assertIn("dev", dest.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
