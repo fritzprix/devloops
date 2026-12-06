@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Tests for `devloops forge` CLI and forge-neutral agent guides (issue #47)."""
+"""Tests for the `forge.py` CLI and the forge-neutral skill guides."""
 from __future__ import annotations
 
 import contextlib
 import io
 import json
 import re
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
 from devloops_lib.forge.cli import EXIT_OK, EXIT_UNSUPPORTED, forge_main
 from tests.forge_contract import USER, FakeForge
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
 
 DIRECT_GH_PATTERN = re.compile(r"\bgh (?:pr|issue|api|repo|run|auth|label)\b")
 
@@ -27,7 +25,6 @@ class ExtendedFakeForge(FakeForge):
     def __init__(self) -> None:
         super().__init__()
         self.created_prs: list[dict] = []
-        self.updated_branches: list[int] = []
         self.ensured_labels: list[tuple[str, str, str]] = []
         self.reruns: list[str] = []
 
@@ -37,9 +34,6 @@ class ExtendedFakeForge(FakeForge):
     def create_pr(self, *, base: str, title: str, body: str = "", head: str | None = None) -> str:
         self.created_prs.append({"base": base, "title": title, "body": body, "head": head})
         return "https://example.com/acme/widgets/pull/99"
-
-    def update_branch(self, number: int) -> None:
-        self.updated_branches.append(number)
 
     def ensure_label(self, name: str, *, color: str = "ededed", description: str = "") -> None:
         self.ensured_labels.append((name, color, description))
@@ -126,7 +120,7 @@ class ForgeCliTest(unittest.TestCase):
             cf.write_text("<!-- worker-loop: note -->\nhi", encoding="utf-8")
             code, _, _ = self._run(forge, "pr", "comment", "10", "--body-file", str(cf))
         self.assertEqual(code, EXIT_OK)
-        self.assertEqual(forge.list_pr_comments(10)[-1].body, "<!-- worker-loop: note -->\nhi")
+        self.assertEqual(forge.list_comments(10)[-1].body, "<!-- worker-loop: note -->\nhi")
 
         code, _, _ = self._run(forge, "issue", "comment", "1", "--body", "issue comment")
         self.assertEqual(code, EXIT_OK)
@@ -136,11 +130,19 @@ class ForgeCliTest(unittest.TestCase):
 
         code, _, _ = self._run(forge, "issue", "comment", "1", "--body", "<!-- worker-loop: note -->\non the issue")
         self.assertEqual(code, EXIT_OK)
-        comments = forge._issue(1).get("comments", [])
-        self.assertEqual(len(comments), 1)
-        self.assertEqual(comments[0]["body"], "<!-- worker-loop: note -->\non the issue")
+        comments = forge.list_comments(1)
+        self.assertEqual([c.body for c in comments], ["<!-- worker-loop: note -->\non the issue"])
         # The PR comment list must be untouched by an issue comment.
-        self.assertEqual(len(forge.list_pr_comments(10)), 1)  # seeded PR comment only
+        self.assertEqual(len(forge.list_comments(10)), 1)  # seeded PR comment only
+
+    def test_view_with_comments(self):
+        forge = ExtendedFakeForge()
+        code, out, _ = self._run(forge, "pr", "view", "10", "--comments")
+        self.assertEqual(code, EXIT_OK)
+        self.assertEqual([(c["author"], c["association"], c["body"]) for c in json.loads(out)["comments"]],
+                         [(USER, "OWNER", "hello")])
+        code, out, _ = self._run(forge, "issue", "view", "1")
+        self.assertNotIn("comments", json.loads(out))
 
     def test_pr_diff_raw_flag(self):
         forge = ExtendedFakeForge()
@@ -168,43 +170,13 @@ class ForgeCliTest(unittest.TestCase):
                     offenders.append(f"{path.relative_to(REPO_ROOT)}:{idx}: {line.strip()}")
         self.assertEqual(offenders, [], "Bare `devloops forge` commands found in skill guides:\n" + "\n".join(offenders))
 
-    def test_verdict_label_swap_keeps_one_verdict_and_preserves_other_labels(self):
-        forge = FakeForge()
-        # Issue 1 has auto:producer, validated (non-gatekeeper labels)
-        forge.add_labels(1, ["gatekeeper:changes-requested", "gatekeeper:escalated"])
-
-        code, out, _ = self._run(forge, "pr", "label", "set-verdict", "1", "approved")
-        self.assertEqual(code, EXIT_OK)
-        labels = set(forge.get_issue(1).labels)
-        self.assertIn("gatekeeper:approved", labels)
-        self.assertNotIn("gatekeeper:changes-requested", labels)
-        self.assertNotIn("gatekeeper:escalated", labels)
-        self.assertTrue({"auto:producer", "validated"} <= labels)
-
-        # Swap to changes-requested
-        code, _, _ = self._run(forge, "pr", "label", "set-verdict", "1", "changes-requested")
-        self.assertEqual(code, EXIT_OK)
-        labels = set(forge.get_issue(1).labels)
-        self.assertIn("gatekeeper:changes-requested", labels)
-        self.assertNotIn("gatekeeper:approved", labels)
-        self.assertTrue({"auto:producer", "validated"} <= labels)
-
-        # Clean removes changes-requested without touching other labels
-        code, _, _ = self._run(forge, "pr", "label", "set-verdict", "1", "clean")
-        self.assertEqual(code, EXIT_OK)
-        labels = set(forge.get_issue(1).labels)
-        self.assertNotIn("gatekeeper:changes-requested", labels)
-        self.assertTrue({"auto:producer", "validated"} <= labels)
-
     def test_unsupported_operations_exit_with_distinct_code(self):
         forge = FakeForge()
         for argv in (
             ("pr", "diff", "10"),
             ("pr", "create", "--base", "main", "--title", "t"),
-            ("pr", "update-branch", "10"),
             ("ci", "logs", "10", "--failed"),
             ("ci", "rerun", "10", "--failed"),
-            ("label", "ensure", "gatekeeper:approved"),
         ):
             with self.subTest(argv=argv):
                 code, out, err = self._run(forge, *argv)
@@ -222,10 +194,6 @@ class ForgeCliTest(unittest.TestCase):
         code, out, _ = self._run(forge, "pr", "create", "--base", "main", "--title", "New PR", "--body", "Fixes #1")
         self.assertEqual(code, EXIT_OK)
         self.assertEqual(json.loads(out)["url"], "https://example.com/acme/widgets/pull/99")
-
-        code, _, _ = self._run(forge, "pr", "update-branch", "10")
-        self.assertEqual(code, EXIT_OK)
-        self.assertEqual(forge.updated_branches, [10])
 
         code, out, _ = self._run(forge, "ci", "logs", "42", "--failed")
         self.assertEqual(code, EXIT_OK)

@@ -1,26 +1,22 @@
 # Project induction
 
-On the first PM tick, build `projectProfile` in `pm-loop` state and reuse it.
+On the first PM tick, write the project profile with `pm.py profile --write` and use it again on later ticks. Do not infer it again each tick.
 
-## Policy priority
+## Policy order
 
-When sources disagree, apply this order:
+When sources do not agree, use this order:
 
-1. Role skill (`worker-loop`, `gatekeeper-loop`, `producer-loop`)
+1. The role skills (`worker-loop`, `gatekeeper-loop`, `producer-loop`, `qa-loop`)
 2. `devloops.config.yaml`
-3. Inferred `projectProfile`
-4. Informal issue/PR comment folklore (**never** overrides a skill)
+3. The project profile
+4. Informal habits in issue and PR comments (these never override a skill)
 
-```bash
-python3 "$SKILL_DIR/scripts/pm_profile.py" --write
-```
+## Signals
+
+Give the signals that you read from the repository as JSON: `hasCi`, `issueCount`, `markdownRatio`, `notebookCount`. The profile gets a project type (`software`, `research`, `writing`, or `mixed`) and the default definition of done for that type. Config `pm.definition_of_done` overrides that default.
 
 ## Never infer from the repository
 
-- Slot budget (`slots`)
-- Delegation backend (`cursor`, `claude`, `harness`)
-- Who may add `approved` or merge PRs (always human)
-
-## Mixed repositories
-
-`projectType` may be `software`, `research`, `writing`, or `mixed`. Mixed repos are not forced into one mode; role skills and config still win over the type default.
+- The slot budget (`slots`)
+- The delegation backend
+- Who adds `approved` (always a human)

@@ -1,7 +1,7 @@
-"""Normalized forge data models (issue #44).
+"""Normalized forge data models.
 
 Fields carry only what devloops reads. GitHub-only fields are Optional and
-callers must handle ``None``. Stdlib-only, Python 3.8 floor.
+callers must handle ``None``. Stdlib only.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ CI_NONE = "none"
 
 @dataclass(frozen=True)
 class RepoRef:
-    """A repository address. ``host`` stays None until forge detection (#45)."""
+    """A repository address. ``host`` stays None until forge detection."""
 
     host: Optional[str]
     owner: str
@@ -43,7 +43,7 @@ class Issue:
 
 @dataclass(frozen=True)
 class Blocker:
-    """One blocking dependency of an issue or PR (issue #65).
+    """One blocking dependency of an issue or PR.
 
     ``state`` is the normalized lowercase forge state (``open`` / ``closed``);
     ``is_pr`` says whether the blocker is a pull request rather than an issue.
@@ -68,9 +68,7 @@ class PullRequest:
     body: str = ""
     updated_at: str = ""
     labels: Tuple[str, ...] = ()
-    # GitHub-only raw enums, kept optional so callers stay forge-neutral.
-    merge_state: Optional[str] = None
-    review_decision: Optional[str] = None
+    merged_at: str = ""  # empty while the PR is not merged
     # Original forge payload, for operations that need the unnormalized shape
     # (e.g. ci_status reading statusCheckRollup on GitHub).
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -84,35 +82,19 @@ class CiSummary:
 
 
 @dataclass
-class ReviewThread:
-    thread_id: str
-    path: str
-    line: Optional[int]
-    author: Optional[str]
-    body: str  # raw body; display truncation stays with the caller
-    url: Optional[str] = None
-    outdated: bool = False
-
-
-@dataclass
 class PrComment:
+    """One issue or PR conversation comment.
+
+    ``association`` is the author's relation to the repository (GitHub
+    ``author_association``: ``OWNER``, ``MEMBER``, ``COLLABORATOR``, ...). It
+    is empty on forges that do not report it.
+    """
+
     author: str
     created_at: str
     body: str
     url: Optional[str] = None
-
-
-@dataclass
-class GateSnapshot:
-    """Raw gate-query nodes.
-
-    The gate feeds a fingerprint hash, so nodes keep the exact query-shaped
-    dicts; normalizing them here would change fingerprints.
-    """
-
-    prs: List[Dict[str, Any]] = field(default_factory=list)
-    issues: List[Dict[str, Any]] = field(default_factory=list)
-    raw: Dict[str, Any] = field(default_factory=dict, repr=False)
+    association: str = ""
 
 
 @dataclass

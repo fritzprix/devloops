@@ -1,4 +1,4 @@
-"""Forge protocol: the seam every forge adapter implements (issue #44).
+"""Forge protocol: the seam every forge adapter implements.
 
 Rules every implementation must honor:
 - Label operations are additive/subtractive; never replace the full label set.
@@ -8,23 +8,20 @@ Rules every implementation must honor:
 """
 from __future__ import annotations
 
-from typing import List, Optional, Protocol, Sequence, Tuple
+from typing import List, Optional, Protocol, Sequence
 
 from devloops_lib.forge.models import (
     AuthStatus,
     Blocker,
     CiSummary,
-    GateSnapshot,
     Issue,
     PrComment,
     PullRequest,
     RepoRef,
-    ReviewThread,
 )
 from devloops_lib.gh import GhError
 
-# One error type across forges. The GitHub binding reuses GhError so migrated
-# callers keep catching the same exception class.
+# One error type across forges. The GitHub adapter raises GhError.
 ForgeError = GhError
 
 __all__ = [
@@ -33,12 +30,10 @@ __all__ = [
     "AuthStatus",
     "Blocker",
     "CiSummary",
-    "GateSnapshot",
     "Issue",
     "PrComment",
     "PullRequest",
     "RepoRef",
-    "ReviewThread",
 ]
 
 
@@ -70,6 +65,10 @@ class Forge(Protocol):
 
     def remove_labels(self, number: int, names: Sequence[str]) -> None: ...
 
+    def list_labels(self) -> List[str]: ...
+
+    def ensure_label(self, name: str, *, color: str = "ededed", description: str = "") -> None: ...
+
     def add_assignee(self, number: int, login: str) -> None: ...
 
     # pull requests
@@ -82,30 +81,27 @@ class Forge(Protocol):
 
     def get_pr(self, number: int) -> PullRequest: ...
 
-    def ci_status(self, pr: PullRequest) -> CiSummary: ...
+    # CI of the PR head, judged by ``devloops_lib.ci_checks.summarize``.
+    def ci_status(self, pr: PullRequest, *, required_checks: Sequence[str] = ()) -> CiSummary: ...
 
-    def unresolved_review_threads(self, pr: PullRequest) -> List[ReviewThread]: ...
-
-    def list_pr_comments(self, number: int) -> List[PrComment]: ...
-
-    def post_pr_comment(self, number: int, body: str) -> None: ...
-
+    # Merge only when the head is ``expected_head_sha``; raise ForgeError otherwise.
     def merge_pr(self, number: int, expected_head_sha: str) -> None: ...
 
-    def post_issue_comment(self, number: int, body: str) -> None: ...
+    # comments: one operation for issues and PRs, oldest first.
+    def list_comments(self, number: int) -> List[PrComment]: ...
 
-    # issue dependencies (issue #65). Gitea/Forgejo accept issue and PR numbers.
+    def post_comment(self, number: int, body: str) -> None: ...
+
+    # ISO times of the "reopened" events of an issue, oldest first.
+    def reopened_at(self, number: int) -> List[str]: ...
+
+    # issue dependencies. Gitea/Forgejo accept issue and PR numbers.
     # GitHub's API is issue-only: add_blocker raises ForgeError when either
-    # number is a pull request (owner decision on #91). Unknown numbers raise.
+    # number is a pull request. Unknown numbers raise.
     def blocked_by(self, number: int) -> List[Blocker]: ...
 
     def add_blocker(self, number: int, blocker_number: int) -> None: ...
 
-    # Sub-issues (issue #74). Returns child issue numbers; empty when none or
+    # Sub-issues. Returns child issue numbers; empty when none or
     # the forge has no sub-issue support.
     def list_sub_issues(self, number: int) -> List[int]: ...
-
-    # gate / refs
-    def gate_snapshot(self, pr_limit: int = 100, issue_limit: int = 100) -> GateSnapshot: ...
-
-    def pr_head_ref(self, number: int) -> str: ...

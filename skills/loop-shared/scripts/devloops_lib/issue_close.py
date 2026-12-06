@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-POLICY_ORDER = ("skill", "config", "profile", "folklore")
+from devloops_lib.pm_induction import POLICY_PRIORITY
 
 CLOSING_PATTERN = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
 
@@ -24,7 +24,7 @@ def resolve_definition_of_done(
 ) -> dict[str, Any]:
     """Resolve active done signals from config then induced profile (skills are applied by the agent)."""
     pm = config.get("pm") or {}
-    cfg_raw = pm.get("definition_of_done") or pm.get("definitionOfDone")
+    cfg_raw = pm.get("definition_of_done")
     signals: list[str] | None = None
 
     if isinstance(cfg_raw, str) and cfg_raw.strip():
@@ -54,7 +54,7 @@ def resolve_definition_of_done(
     return {
         "signals": signals,
         "source": source,
-        "policyOrder": list(POLICY_ORDER),
+        "policyOrder": list(POLICY_PRIORITY),
     }
 
 
@@ -63,7 +63,7 @@ def profile_default_definition_of_done(project_type: str) -> list[str]:
 
 
 def issue_numbers_linked(item: dict[str, Any]) -> set[int]:
-    """Return issue numbers explicitly closed by a work item (#119).
+    """Return issue numbers explicitly closed by a work item.
 
     Links only through closing keywords in the title/body or the forge's
     closing-issue list; never through ``Refs #N`` or the branch-name number.

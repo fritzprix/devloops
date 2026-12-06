@@ -1,28 +1,18 @@
 #!/usr/bin/env python3
-"""Contract and unit tests for GiteaForge and ForgejoForge (issue #46)."""
+"""Contract and unit tests for GiteaForge and ForgejoForge."""
 from __future__ import annotations
 
 import copy
 import json
 import os
-import sys
-import tempfile
 import unittest
 import urllib.parse
 import urllib.request
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import patch
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
 
 from devloops_lib.forge import (
-    CI_FAILURE,
-    CI_NONE,
-    CI_PENDING,
-    CI_SUCCESS,
     ForgeDetectionError,
     ForgeError,
     ForgejoForge,
@@ -30,7 +20,6 @@ from devloops_lib.forge import (
     check_min_version,
     get_forge,
 )
-from devloops_lib.gatekeeper_readiness import has_pr_ci_workflow
 from tests.forge_contract import NAME, OWNER, SEED, USER, ForgeContract
 
 
@@ -66,9 +55,16 @@ class GiteaFixtureStub:
 
         self.prs: List[Dict[str, Any]] = []
         self.statuses: Dict[str, List[Dict[str, Any]]] = {}
-        self.reviews: Dict[int, List[Dict[str, Any]]] = {}
-        self.review_comments: Dict[Tuple[int, int], List[Dict[str, Any]]] = {}
-        self.comments: Dict[int, List[Dict[str, Any]]] = {}
+        # Gitea does not report author_association.
+        self.comments: Dict[int, List[Dict[str, Any]]] = {
+            num: [{k: v for k, v in c.items() if k != "author_association"} for c in items]
+            for num, items in copy.deepcopy(SEED["comments"]).items()
+        }
+        self.timeline: Dict[int, List[Dict[str, Any]]] = {
+            num: [{"type": "close", "created_at": "2026-01-04T11:00:00Z"}]
+            + [{"type": "reopen", "created_at": at} for at in times]
+            for num, times in SEED["reopened"].items()
+        }
 
         for p in copy.deepcopy(SEED["prs"]):
             num = p["number"]
@@ -77,11 +73,14 @@ class GiteaFixtureStub:
                 else False if p["mergeable"] == "CONFLICTING"
                 else None
             )
+            merged = p["state"] == "MERGED"
             self.prs.append({
                 "number": num,
                 "title": p["title"],
                 "html_url": p["url"],
-                "state": p["state"].lower(),
+                "state": "closed" if merged else p["state"].lower(),
+                "merged": merged,
+                "merged_at": p.get("mergedAt"),
                 "body": p["body"],
                 "draft": p["isDraft"],
                 "mergeable": mergeable,
@@ -100,40 +99,8 @@ class GiteaFixtureStub:
                     "target_url": f"https://ci.example.com/run/{num}",
                 })
             self.statuses[p["headRefOid"]] = st_list
-            self.comments[num] = [
-                {
-                    "user": {"login": c["author"]["login"]},
-                    "created_at": c["createdAt"],
-                    "body": c["body"],
-                    "html_url": c["url"],
-                }
-                for c in p.get("comments") or []
-            ]
-            if p.get("reviewDecision") == "APPROVED":
-                self.reviews[num] = [{"id": 1, "state": "APPROVED", "user": {"login": "reviewer"}}]
-            else:
-                self.reviews[num] = []
 
-        # Seed review threads for PR 10 from SEED["threads_pages"]
-        self.reviews[10] = [{"id": 101, "state": "COMMENT", "user": {"login": "reviewer"}}]
-        rc: List[Dict[str, Any]] = []
-        for page in SEED["threads_pages"]:
-            for node in page["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]:
-                first = node["comments"]["nodes"][0]
-                rc.append({
-                    "id": node["id"],
-                    "thread_id": node["id"],
-                    "path": node["path"],
-                    "line": node["line"],
-                    "user": {"login": first["author"]["login"]},
-                    "body": first["body"],
-                    "html_url": first["url"],
-                    "outdated": node["isOutdated"],
-                    "resolver": {"login": "me"} if node["isResolved"] else None,
-                })
-        self.review_comments[(10, 101)] = rc
-
-        # issue #65: issue 1 is blocked by open issue 2; PR 10 is blocked by
+        # Issue 1 is blocked by open issue 2; PR 10 is blocked by
         # open PR 11. dependencies_disabled simulates the repo feature being off.
         self.dependencies_disabled = False
         self.default_merge_style = "merge"
@@ -282,6 +249,9 @@ class GiteaFixtureStub:
                             entry.setdefault("pull_request", {"html_url": blocker["html_url"]})
                         deps["blocked_by"].append(entry)
                     return 200, {}, json.dumps(deps)
+            if len(rest) == 2 and rest[1] == "timeline" and method == "GET":
+                page = int((qs.get("page") or ["1"])[0])
+                return 200, {}, json.dumps([] if page > 1 else self.timeline.get(num, []))
             if len(rest) == 2 and rest[1] == "comments":
                 if method == "GET":
                     page = int((qs.get("page") or ["1"])[0])
@@ -314,10 +284,6 @@ class GiteaFixtureStub:
                 if pr is None:
                     return 404, {}, json.dumps({"message": "not found"})
                 return 200, {}, json.dumps(pr)
-            if len(rest) == 2 and rest[1] == "reviews" and method == "GET":
-                return 200, {}, json.dumps(self.reviews.get(num, []))
-            if len(rest) == 4 and rest[1] == "reviews" and rest[3] == "comments" and method == "GET":
-                return 200, {}, json.dumps(self.review_comments.get((num, int(rest[2])), []))
             if len(rest) == 2 and rest[1] == "update" and method == "POST":
                 return 200, {}, json.dumps({"ok": True})
             if len(rest) == 2 and rest[1] == "merge" and method == "POST":
@@ -329,6 +295,7 @@ class GiteaFixtureStub:
                     return 409, {}, json.dumps({"message": "head commit mismatch"})
                 pr["state"] = "closed"
                 pr["merged"] = True
+                pr["merged_at"] = "2026-02-03T00:00:00Z"
                 return 200, {}, json.dumps({"ok": True})
 
         if path.startswith(f"{prefix}/commits/") and path.endswith("/status") and method == "GET":
@@ -339,7 +306,7 @@ class GiteaFixtureStub:
 
 
 class TestGiteaForgeContract(ForgeContract):
-    """Run the #44 contract suite against GiteaForge over recorded HTTP fixtures."""
+    """Run the forge contract suite against GiteaForge over recorded HTTP fixtures."""
 
     def make_forge(self):
         self._stub = GiteaFixtureStub()
@@ -361,12 +328,6 @@ class TestGiteaForgeContract(ForgeContract):
             opener=GiteaFixtureStub(auth_ok=False),
         )
 
-    def test_gate_snapshot(self):
-        snap = self.forge.gate_snapshot()
-        assert {p["number"] for p in snap.prs} >= {10, 11}
-        assert [i["number"] for i in snap.issues] == [1, 2]
-        assert snap.raw["forge"] == "gitea"
-
     def test_label_edits_never_use_put(self):
         self.forge.add_labels(1, ["extra"])
         self.forge.remove_labels(1, ["validated"])
@@ -376,7 +337,7 @@ class TestGiteaForgeContract(ForgeContract):
 
 
 class TestForgejoForgeContract(TestGiteaForgeContract):
-    """Run the #44 contract suite against ForgejoForge."""
+    """Run the forge contract suite against ForgejoForge."""
 
     def make_forge(self):
         self._stub = GiteaFixtureStub()
@@ -397,11 +358,6 @@ class TestForgejoForgeContract(TestGiteaForgeContract):
             retry_backoff=0.0,
             opener=GiteaFixtureStub(auth_ok=False, server_version="9.0.1"),
         )
-
-    def test_gate_snapshot(self):
-        snap = self.forge.gate_snapshot()
-        assert snap.raw["forge"] == "forgejo"
-
 
 class GiteaForgeBehaviorTest(unittest.TestCase):
     def test_min_version_enforced_fail_closed(self):
@@ -495,14 +451,8 @@ class GiteaForgeBehaviorTest(unittest.TestCase):
         self.assertFalse(rerun["supported"])
         self.assertEqual(rerun["status"], "unsupported")
 
-    def test_update_branch_posts_update(self):
-        stub = GiteaFixtureStub()
-        forge = GiteaForge(base_url="https://g.example", owner=OWNER, name=NAME, opener=stub)
-        forge.update_branch(10)
-        self.assertIn(("POST", f"/api/v1/repos/{OWNER}/{NAME}/pulls/10/update", None), stub.requests)
-
     def test_dependencies_404_maps_to_setup_error(self):
-        # issue #65: a server without the dependencies feature must fail with a
+        # a server without the dependencies feature must fail with a
         # clear setup error, never masquerade as an empty blocker list.
         stub = GiteaFixtureStub()
         stub.dependencies_disabled = True
@@ -563,14 +513,6 @@ class GiteaForgeBehaviorTest(unittest.TestCase):
             remote_url="https://g.example/acme/widgets.git",
         )
         self.assertIsInstance(g, GiteaForge)
-
-    def test_gatekeeper_readiness_accepts_forgejo_and_gitea_workflows(self):
-        for folder in (".forgejo/workflows", ".gitea/workflows"):
-            with self.subTest(folder=folder), tempfile.TemporaryDirectory() as tmp:
-                wf = Path(tmp) / folder / "ci.yml"
-                wf.parent.mkdir(parents=True)
-                wf.write_text("on:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu\n", encoding="utf-8")
-                self.assertTrue(has_pr_ci_workflow(Path(tmp)))
 
     def test_merge_pr_uses_repo_default_merge_style(self):
         stub = GiteaFixtureStub()

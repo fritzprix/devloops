@@ -1,23 +1,9 @@
 """Project induction for pm-loop: policy priority without baking repo rules into PM."""
 from __future__ import annotations
 
-import json
 from typing import Any
 
 POLICY_PRIORITY = ("skill", "config", "profile", "folklore")
-
-
-def resolve_policy_source(conflicts: list[dict[str, Any]]) -> dict[str, Any]:
-    """Pick the winning policy source when multiple disagree (skill wins over folklore)."""
-    if not conflicts:
-        return {"winner": None, "ordered": list(POLICY_PRIORITY)}
-    ranked = sorted(conflicts, key=lambda c: POLICY_PRIORITY.index(c["source"]))
-    winner = ranked[0]
-    return {
-        "winner": winner,
-        "ordered": list(POLICY_PRIORITY),
-        "losers": [c for c in ranked[1:]],
-    }
 
 
 def infer_project_type(signals: dict[str, Any]) -> str:
@@ -49,6 +35,7 @@ def build_project_profile(
         "worker": "worker-loop/SKILL.md",
         "gatekeeper": "gatekeeper-loop/SKILL.md",
         "producer": "producer-loop/SKILL.md",
+        "qa": "qa-loop/SKILL.md",
     }
     project = config.get("project") or {}
     from devloops_lib.issue_close import profile_default_definition_of_done
@@ -57,15 +44,14 @@ def build_project_profile(
     return {
         "projectType": project_type,
         "definitionOfDone": profile_default_definition_of_done(project_type),
-        "repo": project.get("repo"),
-        "baseBranch": project.get("base_branch", project.get("default_branch")),
-        "labels": dict(config.get("labels") or {}),
+        "baseBranch": project.get("base_branch"),
         "roleSkills": skill_refs,
         "policyOrder": list(POLICY_PRIORITY),
-        "humanOnly": ["approved", "merge", "auto-merge"],
+        "humanOnly": ["approved"],
         "note": (
             "Role skills and devloops.config.yaml override informal comment folklore. "
-            "PM never sets approved, never merges, and never infers slot budget or delegation."
+            "PM never sets approved, never merges, and never infers slot budget or delegation. "
+            "Only the gatekeeper merges (merge.py)."
         ),
         "signals": signals,
     }
@@ -85,7 +71,3 @@ def apply_profile(state: dict[str, Any], profile: dict[str, Any], *, confirm: bo
     if confirm:
         state["profileConfirmed"] = True
     return state
-
-
-def profile_for_display(profile: dict[str, Any]) -> str:
-    return json.dumps(profile, indent=2, ensure_ascii=False)

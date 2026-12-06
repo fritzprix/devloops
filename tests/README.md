@@ -10,7 +10,7 @@ Live forge integration tests (`@pytest.mark.forge_live`) are skipped automatical
 
 ## Live Forgejo / Gitea integration tests
 
-Pinned versions match the minimum supported versions in `devloops_lib/forge/gitea.py` (Forgejo `>= 7.0.0`, Gitea `>= 1.21.0`):
+Pinned versions match the minimum supported versions in `skills/loop-shared/scripts/devloops_lib/forge/gitea.py` (Forgejo `>= 7.0.0`, Gitea `>= 1.21.0`):
 
 - Forgejo: `codeberg.org/forgejo/forgejo:7.0.4`
 - Gitea: `gitea/gitea:1.21.11`
