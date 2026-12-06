@@ -14,11 +14,12 @@ from tests.loop_fakes import ME, OLD, LoopForge, comment, make_issue, make_pr, m
 T0, T1, T2, T3 = ("2026-11-29T10:00:00Z", "2026-11-29T10:30:00Z", "2026-11-29T11:00:00Z", "2026-11-29T12:00:00Z")
 
 
-def decide(comments=(), checks="green", labels=(), blockers=(), all_blockers=None, required=(), **pr_args):
+def decide(comments=(), checks="green", labels=(), blockers=(), all_blockers=None, required=(),
+           behind=None, **pr_args):
     pr = make_pr(labels=labels, checks=rollup(checks) if isinstance(checks, str) else checks, **pr_args)
     forge = LoopForge([pr])
     return pr_state.decide(pr, list(comments), forge.ci_status(pr, required_checks=required), ME, list(blockers),
-                           None if all_blockers is None else list(all_blockers))[0]
+                           None if all_blockers is None else list(all_blockers), behind)[0]
 
 
 class UpdateRuleTest(unittest.TestCase):
@@ -227,8 +228,16 @@ class QueueTest(unittest.TestCase):
     def test_a_closed_blocker_of_a_closing_issue_rebases_the_pr(self):
         forge = LoopForge([make_pr(body="Fixes #5")], [make_issue(5), make_issue(9, state="closed")])
         forge.add_blocker(5, 9)
+        forge.behind[7] = 2
         forge.comments[7] = [verdict(T0, "clean")]
         self.assertEqual(pr_state.summarize(forge, 7, ME, [])["action"], "rebase")
+
+    def test_a_link_that_closed_before_the_base_moved_is_not_rebase(self):
+        # The blocker is closed, but the base never moved: nothing to rebase onto.
+        forge = LoopForge([make_pr(body="Fixes #5")], [make_issue(5), make_issue(9, state="closed")])
+        forge.add_blocker(5, 9)
+        forge.comments[7] = [verdict(T0, "clean")]
+        self.assertEqual(pr_state.summarize(forge, 7, ME, [])["action"], "review")
 
     def test_a_closed_blocker_without_a_clean_at_head_is_not_rebase(self):
         forge = LoopForge([make_pr(body="Fixes #5")], [make_issue(5), make_issue(9, state="closed")])
@@ -238,11 +247,27 @@ class QueueTest(unittest.TestCase):
 
 class RebaseAfterBlockersTest(unittest.TestCase):
     """Issue #68: the exit of a parked PR. When every blocked-by link of a closing
-    issue is closed and the newest `clean` marker is still at the head, the worker
-    rebases onto the base. No loop else acts on it."""
+    issue is closed, the newest `clean` marker is still at the head, and the head
+    is behind the base, the worker rebases onto the base. No loop else acts on it."""
 
     def test_rebase_when_every_blocker_closed_at_the_clean_head(self):
-        self.assertEqual(decide([verdict(T0, "clean")], all_blockers=[9]), "rebase")
+        self.assertEqual(decide([verdict(T0, "clean")], all_blockers=[9], behind=2), "rebase")
+
+    def test_an_unknown_behind_count_does_not_rebase(self):
+        # A forge that cannot answer keeps the PR on its normal path.
+        self.assertEqual(decide([verdict(T0, "clean")], all_blockers=[9]), "review")
+
+    def test_a_link_that_closed_before_the_work_started_is_not_rebase(self):
+        # The base has not moved, so there is nothing to rebase onto: the clean
+        # verdict keeps its own place in the queue instead of looping on `rebase`.
+        self.assertEqual(decide([verdict(T0, "clean")], all_blockers=[9], behind=0), "review")
+        self.assertEqual(decide([verdict(T0, "clean")], "running", all_blockers=[9], behind=0), "wait-ci")
+
+    def test_a_clean_after_a_real_rebase_is_not_a_second_rebase(self):
+        # The worker rebased H1 onto the base and pushed H2, so H2 is up to date;
+        # the gatekeeper's new `clean` at H2 goes to review, not to `rebase` again.
+        comments = [verdict(T0, "clean", OLD), verdict(T1, "clean")]
+        self.assertEqual(decide(comments, all_blockers=[9], behind=0), "review")
 
     def test_an_open_blocker_still_parks(self):
         self.assertEqual(decide([verdict(T0, "clean")], blockers=[9], all_blockers=[9]), "blocked")

@@ -320,6 +320,11 @@ class GiteaForge:
         """Gitea/Forgejo have no GitHub-style sub-issues API; always empty."""
         return []
 
+    def behind_by(self, pr: PullRequest) -> Optional[int]:
+        """Gitea/Forgejo report no compare count for a branch. The behind count
+        is unknown, so the `rebase` rule of `pr_state` stays false there."""
+        return None
+
     # -- identity / repository -------------------------------------------
 
     def whoami(self) -> str:

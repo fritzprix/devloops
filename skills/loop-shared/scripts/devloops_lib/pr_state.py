@@ -8,11 +8,14 @@ Rules, in this order:
 3. An open blocker of a closing issue parks the PR (`blocked`).
 4. `needs-owner` without an owner answer parks the PR (`wait-owner`).
 5. A merge conflict goes to the worker (`resolve-conflict`).
-6. Every blocked-by link of a closing issue is closed and the newest `clean`
-   marker is at the head: the worker rebases onto the base and pushes
-   (`rebase`, #68). An open blocker still parks the PR (`blocked`) and
-   `needs-owner` still wins, so a parked PR resumes when its blocker closes
-   or the owner answers.
+6. Every blocked-by link of a closing issue is closed, the newest `clean`
+   marker is at the head, and the head is behind the base (`behind_by` above
+   zero): the worker rebases onto the base and pushes (`rebase`, #68). The
+   push makes the head new and the branch up to date, so the rule is false
+   until the base moves again or another blocker closes; a link that was
+   already closed before the work started never triggers it. An open blocker
+   still parks the PR (`blocked`) and `needs-owner` still wins, so a parked
+   PR resumes when its blocker closes or the owner answers.
 7. A `changes-requested` verdict at the head goes to the worker
    (`address-gatekeeper`) until the PR has the `worker:done` label.
 8. Pending CI waits (`wait-ci`). A required check with no green result is pending.
@@ -32,7 +35,8 @@ Rules, in this order:
   resolve-conflict    worker      The PR has a merge conflict.
   fix-ci              worker      A CI check failed on the head.
   rebase              worker      Every blocked-by link of a closing issue is
-                                  closed and the `clean` marker is at the head.
+                                  closed, the `clean` marker is at the head,
+                                  and the head is behind the base.
   wait-ci             -           CI runs on the head, or the last verdict is `clean`.
   wait-owner          -           `needs-owner` without an owner answer, or an `escalate` verdict.
   blocked             -           A closing issue has an open blocker.
@@ -81,12 +85,15 @@ def clean_at_head(verdicts: list[dict], head: str) -> bool:
 
 def decide(
     pr: PullRequest, comments: list[PrComment], ci: CiSummary, me: str, open_blockers: list[int],
-    blockers: list[int] | None = None,
+    blockers: list[int] | None = None, behind: int | None = None,
 ) -> tuple[str, str]:
     """Return (action, reason) for one PR. See the module docstring.
 
     `open_blockers` are the open blocked-by links of the closing issues; `blockers`
-    are all of them, open and closed (#68).
+    are all of them, open and closed (#68). `behind` is the number of base commits
+    the head does not have, or `None` when the forge cannot answer. `rebase` needs
+    one above zero, so a link that closed before the work started, and a second
+    `clean` after a real rebase, both leave the PR alone.
     """
     labels = set(pr.labels)
     verdicts, worker = parse_markers(comments, me)
@@ -103,8 +110,9 @@ def decide(
         return "wait-owner", f"{NEEDS_OWNER_LABEL}; the owner answers first"
     if pr.mergeable is False:
         return "resolve-conflict", "merge conflict"
-    if blockers and not open_blockers and clean_at_head(verdicts, head):
-        return "rebase", f"blocker #{', #'.join(map(str, blockers))} closed; rebase onto the base"
+    if blockers and not open_blockers and behind and clean_at_head(verdicts, head):
+        return "rebase", (f"blocker #{', #'.join(map(str, blockers))} closed and the head is "
+                          f"{behind} commit(s) behind {pr.base_ref}; rebase onto the base")
     done = WORKER_DONE_LABEL in labels
     if last is not None and last["verdict"] == "changes-requested" and last.get("head") == head and not done:
         return "address-gatekeeper", "changes requested; the worker answers"
@@ -144,7 +152,12 @@ def summarize(forge: Forge, number: int, me: str, required_checks: list[str]) ->
     except (ForgeError, ValueError) as e:
         return {"number": number, "action": "error", "reason": str(e)}
     open_blockers = [b.number for b in links if b.state == "open"]
-    action, reason = decide(pr, comments, ci, me, open_blockers, [b.number for b in links])
+    try:
+        # One extra read, and only for a PR that could be due for a rebase (#68).
+        behind = forge.behind_by(pr) if links and not open_blockers else None
+    except (ForgeError, ValueError) as e:
+        return {"number": number, "action": "error", "reason": str(e)}
+    action, reason = decide(pr, comments, ci, me, open_blockers, [b.number for b in links], behind)
     verdicts, _ = parse_markers(comments, me)
     escalated = max((v["createdAt"] for v in verdicts if v["verdict"] == "escalate"), default="")
     reviewed = [v for v in verdicts if v["verdict"] != "escalate"]
