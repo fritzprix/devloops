@@ -4,9 +4,9 @@
 Rules, in this order:
 1. A draft PR gets no work (`draft`).
 2. Failing CI on the head goes to the worker (`fix-ci`). An open blocker,
-   `needs-owner`, and the last verdict do not stop it.
+   `blocked:owner`, and the last verdict do not stop it.
 3. An open blocker of a closing issue parks the PR (`blocked`).
-4. `needs-owner` without an owner answer parks the PR (`wait-owner`).
+4. `blocked:owner` without an owner answer parks the PR (`wait-owner`).
 5. A merge conflict goes to the worker (`resolve-conflict`).
 6. Every blocked-by link of a closing issue is closed, the newest `clean`
    marker is at the head, and the head is behind the base (`behind_by` above
@@ -14,7 +14,7 @@ Rules, in this order:
    push makes the head new and the branch up to date, so the rule is false
    until the base moves again or another blocker closes; a link that was
    already closed before the work started never triggers it. An open blocker
-   still parks the PR (`blocked`) and `needs-owner` still wins, so a parked
+   still parks the PR (`blocked`) and `blocked:owner` still wins, so a parked
    PR resumes when its blocker closes or the owner answers.
 7. A `changes-requested` verdict at the head goes to the worker
    (`address-gatekeeper`) until the PR has the `worker:done` label.
@@ -23,14 +23,14 @@ Rules, in this order:
    reviews it. An update is a new head commit, an owner comment, `worker:done`,
    or green CI after a `clean` verdict (the gatekeeper can approve only then).
    When the worker declined the same `G` item twice, the gatekeeper escalates.
-10. An `approve` verdict at the head with green CI and no `needs-owner` label
+10. An `approve` verdict at the head with green CI and no `blocked:owner` label
    goes to the gatekeeper (`merge`). `merge.py` merges at that head only.
 11. Without an update, `clean` waits for CI and `escalate` waits for the owner.
 
 `action` (each action belongs to one loop at most, so no PR goes to both):
   review              gatekeeper  Not reviewed yet, or an update after the last verdict.
   escalate            gatekeeper  The worker declined the same `G` item twice.
-  merge               gatekeeper  Approved at the head, CI green, no `needs-owner`.
+  merge               gatekeeper  Approved at the head, CI green, no `blocked:owner`.
   address-gatekeeper  worker      `changes-requested` at the head, without `worker:done`.
   resolve-conflict    worker      The PR has a merge conflict.
   fix-ci              worker      A CI check failed on the head.
@@ -38,7 +38,7 @@ Rules, in this order:
                                   closed, the `clean` marker is at the head,
                                   and the head is behind the base.
   wait-ci             -           CI runs on the head, or the last verdict is `clean`.
-  wait-owner          -           `needs-owner` without an owner answer, or an `escalate` verdict.
+  wait-owner          -           `blocked:owner` without an owner answer, or an `escalate` verdict.
   blocked             -           A closing issue has an open blocker.
   draft               -           The PR is a draft.
   error               -           A forge lookup failed for this PR. Both loops skip it.
@@ -59,7 +59,7 @@ import sys
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import CI_FAILURE, CI_PENDING, CiSummary, PrComment, PullRequest
 from devloops_lib.issue_deps import pr_blockers
-from devloops_lib.markers import NEEDS_OWNER_LABEL, WORKER_DONE_LABEL, owner_answer, owner_comments, parse_markers
+from devloops_lib.markers import BLOCKED_OWNER_LABEL, WORKER_DONE_LABEL, owner_answer, owner_comments, parse_markers
 
 GATEKEEPER_ACTIONS = frozenset({"review", "escalate", "merge"})
 WORKER_ACTIONS = frozenset({"address-gatekeeper", "resolve-conflict", "fix-ci", "rebase"})
@@ -106,8 +106,8 @@ def decide(
         return "fix-ci", f"CI failed on the head ({', '.join(ci.failing)})"
     if open_blockers:
         return "blocked", f"open blocker #{', #'.join(map(str, open_blockers))}"
-    if NEEDS_OWNER_LABEL in labels and owner_answer(comments, me) is None:
-        return "wait-owner", f"{NEEDS_OWNER_LABEL}; the owner answers first"
+    if BLOCKED_OWNER_LABEL in labels and owner_answer(comments, me) is None:
+        return "wait-owner", f"{BLOCKED_OWNER_LABEL}; the owner answers first"
     if pr.mergeable is False:
         return "resolve-conflict", "merge conflict"
     if blockers and not open_blockers and behind and clean_at_head(verdicts, head):
@@ -134,8 +134,8 @@ def decide(
     if last["verdict"] == "clean":
         return "review", "CI green after the clean verdict"
     if last["verdict"] == "approve":
-        if NEEDS_OWNER_LABEL in labels:
-            return "wait-owner", f"approved, but {NEEDS_OWNER_LABEL} is set"
+        if BLOCKED_OWNER_LABEL in labels:
+            return "wait-owner", f"approved, but {BLOCKED_OWNER_LABEL} is set"
         return "merge", "approved at the head and CI green"
     if last["verdict"] == "escalate":
         return "wait-owner", "escalated; the owner answers in a comment"

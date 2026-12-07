@@ -11,10 +11,10 @@ each verdict:
   changes-requested  + gatekeeper:changes-requested   - gatekeeper:review-clean, gatekeeper:approved
   clean              + gatekeeper:review-clean        - gatekeeper:changes-requested, gatekeeper:approved
   approve            + gatekeeper:approved            - gatekeeper:changes-requested
-  escalate           + needs-owner                    - gatekeeper:approved
+  escalate           + blocked:owner                  - gatekeeper:approved
 
 Every verdict removes `worker:done`. A verdict after an answered escalation
-removes `needs-owner`. A `clean` verdict removes `gatekeeper:review-clean` and
+removes `blocked:owner`. A `clean` verdict removes `gatekeeper:review-clean` and
 adds it again, so the `labeled` event starts PR CI for the new head. When the
 head moves while an `approve` is posted, the `gatekeeper:approved` label is
 removed again and the PR returns to the queue.
@@ -32,7 +32,7 @@ from pathlib import Path
 from devloops_lib import pr_state
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import CI_NONE, CI_SUCCESS
-from devloops_lib.markers import GATEKEEPER_VERDICTS, NEEDS_OWNER_LABEL, WORKER_DONE_LABEL, marker, parse_markers
+from devloops_lib.markers import GATEKEEPER_VERDICTS, BLOCKED_OWNER_LABEL, WORKER_DONE_LABEL, marker, parse_markers
 
 CHANGES = "gatekeeper:changes-requested"
 CLEAN = "gatekeeper:review-clean"
@@ -41,7 +41,7 @@ LABELS = {
     "changes-requested": ([CHANGES], [CLEAN, APPROVED]),
     "clean": ([CLEAN], [CHANGES, APPROVED]),
     "approve": ([APPROVED], [CHANGES]),
-    "escalate": ([NEEDS_OWNER_LABEL], [APPROVED]),
+    "escalate": ([BLOCKED_OWNER_LABEL], [APPROVED]),
 }
 
 
@@ -70,8 +70,8 @@ def post_verdict(forge: Forge, number: int, verdict: str, round_: int, body: str
         raise Refused(f"CI is not green at {head} ({pending}); post `clean` and wait for CI")
     add, remove = LABELS[verdict]
     remove = [*remove, WORKER_DONE_LABEL]
-    if verdict != "escalate" and NEEDS_OWNER_LABEL in entry["labels"] and _escalation_open(forge, number, me):
-        remove.append(NEEDS_OWNER_LABEL)
+    if verdict != "escalate" and BLOCKED_OWNER_LABEL in entry["labels"] and _escalation_open(forge, number, me):
+        remove.append(BLOCKED_OWNER_LABEL)
     forge.post_comment(number, f"{marker('gatekeeper-loop', f'verdict={verdict} round={round_} head={head}')}\n{body.strip()}\n")
     if verdict == "clean" and CLEAN in entry["labels"]:
         forge.remove_labels(number, [CLEAN])  # adding it again is the `labeled` event that starts PR CI

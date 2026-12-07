@@ -30,6 +30,14 @@ class NextTest(unittest.TestCase):
         forge = forge_with(make_issue(1, labels=(*PRODUCER, "validated")), make_issue(2, labels=(*PRODUCER, "rejected")))
         self.assertIsNone(issue_validation.next_issue(forge))
 
+    def test_blocked_owner_issues_are_skipped(self):
+        # #108: the gatekeeper queue does no work on an item with blocked:owner.
+        forge = forge_with(make_issue(1, labels=(*PRODUCER, "blocked:owner")))
+        self.assertIsNone(issue_validation.next_issue(forge))
+        forge = forge_with(make_issue(1, labels=(*PRODUCER, "blocked:owner")),
+                           replace(make_issue(2, labels=PRODUCER), created_at="2026-10-01T00:00:00Z"))
+        self.assertEqual(issue_validation.next_issue(forge)["number"], 2)
+
     def test_next_includes_the_comments(self):
         forge = forge_with(make_issue(1, labels=PRODUCER))
         forge.comments[1] = [comment("2026-11-02T00:00:00Z", "Seen on main too.", "reporter", "NONE")]

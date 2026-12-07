@@ -667,8 +667,8 @@ class ForgeContract:
 
     def test_labels_list_and_ensure(self):
         assert "approved" in self.forge.list_labels()
-        self.forge.ensure_label("needs-owner", description="Waiting for the owner")
-        assert "needs-owner" in self.forge.list_labels()
+        self.forge.ensure_label("blocked:owner", description="Work is stopped until the owner acts")
+        assert "blocked:owner" in self.forge.list_labels()
 
     # -- issue dependencies  -------------------------------------
     # Self-contained: every binding (in-memory fakes and the live server)

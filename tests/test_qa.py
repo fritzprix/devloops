@@ -8,6 +8,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from dataclasses import replace
+
 from devloops_lib import loop_state, qa
 from tests.loop_fakes import LoopForge, make_pr
 
@@ -29,6 +31,15 @@ class AdvanceTest(unittest.TestCase):
         self.assertEqual(state["mergedCursor"], "2026-11-03T00:00:00Z")
         qa.advance_merged(state, prs)
         self.assertEqual(sorted(state["pendingTests"]), ["2", "3"])
+
+    def test_blocked_owner_merges_are_not_queued(self):
+        # #108: qa does no work on an item with blocked:owner until the owner removes it.
+        state = {"mergedCursor": "2026-11-01T00:00:00Z"}
+        prs = [merged(1, "2026-11-02T00:00:00Z"),
+               replace(merged(2, "2026-11-03T00:00:00Z"), labels=("blocked:owner",))]
+        qa.advance_merged(state, prs)
+        self.assertEqual(sorted(state["pendingTests"]), ["1"])
+        self.assertEqual(state["mergedCursor"], "2026-11-03T00:00:00Z")
 
     def test_record_moves_pass_and_fail_and_keeps_blocked(self):
         state = {"pendingTests": {"2": {"number": 2}, "3": {"number": 3}}}

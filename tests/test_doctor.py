@@ -41,7 +41,7 @@ class ForgeCheckTest(unittest.TestCase):
     def test_missing_labels_fail_and_name_the_fix(self):
         ok, out = self.check(LabelForge(["approved"]))
         self.assertFalse(ok)
-        self.assertIn("needs-owner", out)
+        self.assertIn("blocked:owner", out)
         self.assertIn("doctor.py --labels", out)
 
     def test_labels_flag_creates_the_missing_labels(self):

@@ -15,7 +15,7 @@ A lease that nobody renews expires. The heartbeat stops after 2 hours at most (`
 
 1. Look at PRs first. Fix failing CI at once. Also work on a PR when the last gatekeeper verdict requests changes at the head and the PR does not have `worker:done`, when the PR has a merge conflict, or when every blocker of a closing issue is closed while the gatekeeper's `clean` marker is still at the head and the branch is behind the base (`rebase`).
 2. When no PR has work, work on issues (`approved`, no open blocker).
-3. When a part is security-sensitive or the intent is not clear, escalate with `needs-owner` (see **Escalate**) and go to the next item. Escalation is not idle.
+3. When a part is security-sensitive or the intent is not clear, escalate with the `blocked:owner` label (see **Escalate**) and go to the next item. Escalation is not idle. When you only need the owner to set a criterion and can continue on a draft, add `decision:owner` instead and keep working.
 4. Each time you push to a PR or answer on it, add `worker:done`: `forge.py pr label add N worker:done`.
 
 ## Tick
@@ -40,7 +40,7 @@ Exit 4 or `LEASE LOST` from any command: stop at once. Do not push, comment, or 
   - `address-gatekeeper`: read the owner comments after the verdict and follow them. Fix or decline each `G` item with a reason from the code. Push, then post one `<!-- worker-loop: response round=R head=SHA -->` with one line per item: `- **G1.1** fixed in <sha>` or `- **G1.1** declined — <reason>`. Then add `worker:done`. Without it, the PR stays with you.
   - `resolve-conflict`: bring the branch up to date (see **Base**) and add `worker:done`.
   - `rebase`: a blocker of the closing issue closed, the `clean` marker is at the head, and the branch is behind the base. Bring the branch up to date (see **Base**), then add `worker:done`. The push makes the head new and the branch up to date, so the rule is false until the base moves again or another blocker closes.
-- **Issue**: `forge.py issue assign-me N`. If `ownerAnswer` is set, remove `needs-owner` (`forge.py issue label remove N needs-owner`) and follow the answer.
+- **Issue**: `forge.py issue assign-me N`. If `ownerAnswer` is set, remove `blocked:owner` (`forge.py issue label remove N blocked:owner`) and follow the answer.
   - `BASE` = `base.py show`.
   - `LR git -C $WT switch -c <type>/<slug>-N origin/$BASE`, then `worker_state.py set-current --worker NAME --token TOKEN --ref issue:N --branch <branch>`.
   - The issue is not an analysis. Before you write code, check each claim in it (files, types, call paths, library behavior) in the source. If a claim is wrong, follow the source and say so in the PR body.
@@ -48,7 +48,7 @@ Exit 4 or `LEASE LOST` from any command: stop at once. Do not push, comment, or 
   - Push. Open the PR through the duplicate guard: `guard.py --worker NAME --token TOKEN --issue N -- python3 $S/forge.py pr create --base $BASE --title <title> --body-file <file>`. The body has `Fixes #N`, a summary, and a test plan. Exit 6 (`DUPLICATE PR`): another open PR closes the issue; the guard released the claim, so clear `current` and go to step 4.
   - Add `worker:done`. Then `worker_state.py clear-current --worker NAME --token TOKEN` and `worker_state.py release --worker NAME --token TOKEN --ref issue:N`.
 - **Base**: before you work on a branch, and after each commit, bring the branch up to date with `$BASE`: `LR git -C $WT fetch origin`, `LR git -C $WT rebase origin/$BASE`, fix each conflict, then `LR git -C $WT push --force-with-lease`. Never merge the base into the branch.
-- **Escalate**: post `<!-- worker-loop: needs-owner -->` with the question, options (a)/(b), and your pick. Add the `needs-owner` label. Release the claim (`worker_state.py release --worker NAME --token TOKEN --ref <ref>`). If it was the `current` item, clear `current`. Go to step 4.
+- **Escalate**: post `<!-- worker-loop: needs-owner -->` with the question, options (a)/(b), and your pick. Add the `blocked:owner` label: no loop works on the item until the owner answers in a comment or removes the label. When the request is only a criterion and the loops can continue on a draft, add `decision:owner` instead: the comment holds the concrete draft and no queue excludes the item. Release the claim (`worker_state.py release --worker NAME --token TOKEN --ref <ref>`). If it was the `current` item, clear `current`. Go to step 4.
 
 ## Hard rules
 
@@ -61,4 +61,4 @@ Exit 4 or `LEASE LOST` from any command: stop at once. Do not push, comment, or 
 - Change loop state only through `worker_state.py`. Never run `git reset --hard` or `git clean`; `worktree.py reset` keeps changes in a stash.
 - Never kill a process that you did not start.
 
-Commands: `/worker-loop` runs one tick now. `/worker-loop 10m` runs this loop again every 10m (default `10m`), then runs one tick now. `/worker-loop status` prints `worker_state.py status`, `forge.py issue list --label needs-owner`, and the `pr_state.py` entries, and does no work. `/worker-loop stop` stops the recurring tick; running ticks finish.
+Commands: `/worker-loop` runs one tick now. `/worker-loop 10m` runs this loop again every 10m (default `10m`), then runs one tick now. `/worker-loop status` prints `worker_state.py status`, `forge.py issue list --label blocked:owner`, and the `pr_state.py` entries, and does no work. `/worker-loop stop` stops the recurring tick; running ticks finish.

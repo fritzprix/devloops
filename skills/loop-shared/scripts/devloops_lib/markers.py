@@ -17,6 +17,11 @@ Markers:
   pm-loop: close-complete
 
 Only markers that `me` wrote count. A quoted marker (not at the start) does not.
+
+Owner labels (#108): `blocked:owner` stops all work on the item until the owner
+answers in a comment or removes the label. `decision:owner` asks the owner to
+set a criterion; the loops continue on the draft and no queue excludes it.
+The worker question marker keeps its historical name `needs-owner`.
 """
 from __future__ import annotations
 
@@ -28,7 +33,8 @@ from devloops_lib.forge.models import PrComment
 LOOPS = ("gatekeeper-loop", "worker-loop", "qa-loop", "pm-loop", "producer-loop")
 START_MARKER = re.compile(r"^(?:\ufeff)?\s*<!--\s*(" + "|".join(LOOPS) + r"):\s*(.*?)\s*-->")
 
-NEEDS_OWNER_LABEL = "needs-owner"
+BLOCKED_OWNER_LABEL = "blocked:owner"
+DECISION_OWNER_LABEL = "decision:owner"
 WORKER_DONE_LABEL = "worker:done"
 OWNER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
@@ -114,5 +120,6 @@ LABELS = {
     "gatekeeper:changes-requested": "Gatekeeper requested changes",
     "gatekeeper:approved": "Gatekeeper approved the current head",
     WORKER_DONE_LABEL: "Worker addressed the review; gatekeeper reviews again",
-    NEEDS_OWNER_LABEL: "Waiting for an answer from the repository owner",
+    BLOCKED_OWNER_LABEL: "Work is stopped until the owner acts: answer in a comment or remove the label",
+    DECISION_OWNER_LABEL: "A loop asks the owner to set a criterion and continues on the draft; no queue excludes this label",
 }

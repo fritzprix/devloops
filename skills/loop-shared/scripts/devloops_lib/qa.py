@@ -25,6 +25,7 @@ from devloops_lib import loop_state
 from devloops_lib.config import base_branch, load_config
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import PullRequest
+from devloops_lib.markers import BLOCKED_OWNER_LABEL
 
 
 def _now() -> str:
@@ -33,6 +34,9 @@ def _now() -> str:
 
 def advance_merged(state: dict, merged: list[PullRequest], now: Callable[[], str] = _now) -> dict:
     """Add PRs merged after the cursor to `pendingTests`; move the cursor.
+
+    A merged PR with `blocked:owner` is not queued: qa does no work on an item
+    with that label until the owner removes it (#108).
 
     First run (no cursor): set the cursor to the newest merge (or now) and queue
     nothing, so a new install does not test the whole history.
@@ -48,6 +52,8 @@ def advance_merged(state: dict, merged: list[PullRequest], now: Callable[[], str
         key = str(pr.number)
         if pr.merged_at <= cursor or key in tested or key in pending:
             continue
+        if BLOCKED_OWNER_LABEL in pr.labels:
+            continue  # blocked:owner parks qa work until the owner removes the label (#108)
         pending[key] = {"number": pr.number, "title": pr.title, "url": pr.url, "mergedAt": pr.merged_at}
     if newest > cursor:
         state["mergedCursor"] = newest
