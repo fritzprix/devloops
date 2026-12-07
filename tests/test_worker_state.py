@@ -2,6 +2,7 @@
 """Tests for paths, JSON files, the mutex, claims, slots, and session identity."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -178,6 +179,19 @@ class WorkerStateTest(unittest.TestCase):
 
     def test_read_json_missing_file_is_empty(self):
         self.assertEqual(worker_state.read_json(self.claims), {})
+
+    def test_legacy_skipped_entry_loads_and_is_ignored(self):
+        # #112/D-022: the old worker `skipped` state is gone. A state file that
+        # still carries it loads without an error and no consumer sees it.
+        self.hold("worker")
+        data = json.loads(self.claims.read_text(encoding="utf-8"))
+        data["skipped"] = {"2390": {"reason": "old skip", "updatedAt": "2026-11-27T00:00:00Z"}}
+        self.claims.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.assertEqual(sorted(worker_slots.load_records(self.claims)), ["worker"])
+        with patch.dict(os.environ, {"DEVLOOPS_STATE_DIR": str(self.root)}):
+            status = worker_state.status()
+        self.assertIn("worker", status["workers"])
+        self.assertNotIn("skipped", status["workers"])
 
     def test_leftover_lock_file_does_not_block_claims(self):
         # A kernel lock has no stale state: a crashed writer's file is harmless.
@@ -389,6 +403,44 @@ class StateRootTest(unittest.TestCase):
     def test_repo_ignores_the_state_dir(self):
         gitignore = Path(__file__).resolve().parents[1] / ".gitignore"
         self.assertIn(".devloops/", gitignore.read_text(encoding="utf-8").splitlines())
+
+
+class NoSkippedStateTest(unittest.TestCase):
+    """#112/D-022: the worker `skipped` state is gone from the code and the skills.
+
+    The old worker recorded skips in its state file and hid those issues from
+    the candidate list. The `is_skipped` filter name must not come back, and
+    the worker skill and state modules must not reintroduce the state.
+    `worker_slots.py` is the one exception: it strips a legacy `skipped` entry
+    so an old state file loads and is ignored. The word also lives on in
+    unrelated places (CI rollups, producer fingerprints, a queue picker's
+    prose, test names), which this issue does not touch.
+    """
+
+    REPO_ROOT = Path(__file__).resolve().parent.parent
+    WORKER_SURFACE = (
+        "skills/worker-loop/SKILL.md",
+        "skills/loop-shared/scripts/devloops_lib/worker_state.py",
+        "skills/loop-shared/scripts/devloops_lib/worker_claims.py",
+    )
+
+    def test_is_skipped_identifier_is_gone(self):
+        pattern = re.compile(r"\bis_skipped\b")
+        offenders = []
+        for path in sorted((self.REPO_ROOT / "skills").rglob("*.py")):
+            for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if pattern.search(line):
+                    offenders.append(f"{path.relative_to(self.REPO_ROOT)}:{i}")
+        self.assertEqual(offenders, [], "`is_skipped` found:\n" + "\n".join(offenders))
+
+    def test_worker_skill_and_state_have_no_skipped(self):
+        offenders = []
+        for rel in self.WORKER_SURFACE:
+            text = (self.REPO_ROOT / rel).read_text(encoding="utf-8")
+            for i, line in enumerate(text.splitlines(), 1):
+                if "skipped" in line.lower():
+                    offenders.append(f"{rel}:{i}: {line.strip()}")
+        self.assertEqual(offenders, [], "worker `skipped` state found:\n" + "\n".join(offenders))
 
 
 if __name__ == "__main__":

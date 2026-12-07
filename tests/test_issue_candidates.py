@@ -140,6 +140,15 @@ class WaitingTest(CandidateCase):
         self.assertEqual([c["number"] for c in candidates], [1])
         self.assertEqual(excluded, [])
 
+    def test_owner_removing_the_label_returns_the_issue(self):
+        # #112 D4: the issue is a candidate again at the next list once the
+        # owner removes the label.
+        self.issue(1, labels=("approved", "blocked:owner"))
+        self.forge.comments[1] = [marked("2026-11-02T00:00:00Z", "worker-loop: needs-owner")]
+        self.assertEqual(self.run_list(), ([], {1: "blocked:owner: waiting for the owner's answer"}))
+        self.forge.issues[1] = make_issue(1, labels=("approved",))  # the owner removes the label
+        self.assertEqual(self.run_list()[0], [1])
+
     def test_answered_issue_still_waits_on_an_open_blocker(self):
         self.issue(1, labels=("approved", "blocked:owner"))
         self.forge.comments[1] = [marked("2026-11-02T00:00:00Z", "worker-loop: needs-owner"),

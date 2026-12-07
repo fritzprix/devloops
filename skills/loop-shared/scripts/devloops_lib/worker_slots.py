@@ -98,8 +98,15 @@ def _lock_path(path: Path) -> Path:
 
 
 def load_records(path: Path | None = None) -> dict:
-    """Every slot record. A corrupt record file raises StateFileCorrupt: it is never written over."""
-    return read_json(path or slots_path())
+    """Every slot record. A corrupt record file raises StateFileCorrupt: it is never written over.
+
+    A legacy top-level `skipped` entry (the old worker skip state, removed by
+    #112/D-022) is not a slot record: it loads without an error and every
+    consumer ignores it.
+    """
+    records = read_json(path or slots_path())
+    records.pop("skipped", None)
+    return records
 
 
 def update(fn, path: Path | None = None) -> object:
