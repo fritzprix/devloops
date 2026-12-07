@@ -117,13 +117,36 @@ class VerdictTest(unittest.TestCase):
         self.post(forge, "approve")
         self.assertEqual(set(forge.prs[7].labels), {"gatekeeper:review-clean", "gatekeeper:approved"})
 
-    def test_escalate_sets_blocked_owner_and_a_later_verdict_clears_it(self):
+    def test_ask_owner_sets_blocked_owner_and_a_later_verdict_clears_it(self):
+        # #113: arbitration is a question to the owner, not a verdict.
         forge = LoopForge([make_pr()])
-        self.post(forge, "escalate")
+        with tempfile.TemporaryDirectory() as tmp:
+            body = Path(tmp) / "b.md"
+            body.write_text("The finding, the worker's reason, the evidence, the recommendation.", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(verdict.main(["7", "--ask-owner", "--round", "2", "--body-file", str(body)],
+                                              forge=forge), 0)
+        self.assertTrue(forge.comments[7][-1].body.startswith(
+            f"<!-- gatekeeper-loop: ask-owner round=2 head={HEAD} -->"))
         self.assertIn("blocked:owner", forge.prs[7].labels)
         forge.comments[7].append(comment("2026-12-02T00:00:00Z", "Keep (a)."))
         self.post(forge, "changes-requested", 2)
         self.assertNotIn("blocked:owner", forge.prs[7].labels)
+
+    def test_ask_owner_removes_approved_and_worker_done(self):
+        forge = LoopForge([make_pr(labels=("gatekeeper:approved", "worker:done"))])
+        verdict.post_ask_owner(forge, 7, 1, "Body.", ME, [])
+        self.assertNotIn("gatekeeper:approved", forge.prs[7].labels)
+        self.assertNotIn("worker:done", forge.prs[7].labels)
+        self.assertIn("blocked:owner", forge.prs[7].labels)
+
+    def test_no_verdict_adds_blocked_owner(self):
+        # #113 AC: only arbitration asks the owner; no verdict parks the PR.
+        for kind in sorted(verdict.GATEKEEPER_VERDICTS):
+            with self.subTest(kind=kind):
+                forge = LoopForge([make_pr()])
+                self.post(forge, kind)
+                self.assertNotIn("blocked:owner", forge.prs[7].labels)
 
     def test_worker_question_keeps_blocked_owner(self):
         forge = LoopForge([make_pr(labels=("blocked:owner",))])

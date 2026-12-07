@@ -7,7 +7,8 @@ when the loop account (`me`, which the owner may share) or a repository owner,
 member, or collaborator wrote it, and the author is not a bot.
 
 Markers:
-  gatekeeper-loop: verdict=changes-requested|clean|approve|escalate round=R head=SHA
+  gatekeeper-loop: verdict=changes-requested|clean|approve round=R head=SHA
+  gatekeeper-loop: ask-owner round=R head=SHA
   gatekeeper-loop: merged head=SHA
   gatekeeper-loop: issue-validation verdict=validated|rejected
   gatekeeper-loop: note
@@ -21,7 +22,9 @@ Only markers that `me` wrote count. A quoted marker (not at the start) does not.
 Owner labels (#108): `blocked:owner` stops all work on the item until the owner
 answers in a comment or removes the label. `decision:owner` asks the owner to
 set a criterion; the loops continue on the draft and no queue excludes it.
-The worker question marker keeps its historical name `needs-owner`.
+The worker question marker keeps its historical name `needs-owner`. The
+gatekeeper asks the owner with `ask-owner` plus the `blocked:owner` label
+(#113); it is a question, not a verdict, and does not consume a review round.
 """
 from __future__ import annotations
 
@@ -38,7 +41,9 @@ DECISION_OWNER_LABEL = "decision:owner"
 WORKER_DONE_LABEL = "worker:done"
 OWNER_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 
-GATEKEEPER_VERDICTS = frozenset({"changes-requested", "approve", "clean", "escalate"})
+GATEKEEPER_VERDICTS = frozenset({"changes-requested", "approve", "clean"})
+ASK_OWNER = "ask-owner"
+ASK_OWNER_MARKER = re.compile(r"^(?:\ufeff)?\s*<!--\s*gatekeeper-loop:\s*ask-owner\b")
 WORKER_KINDS = frozenset({"response", "needs-owner"})
 
 
@@ -98,14 +103,16 @@ def owner_comments(comments: Iterable[PrComment], me: str, since: str | None = N
 def owner_answer(comments: list[PrComment], me: str) -> dict | None:
     """The first owner comment after the latest question to the owner, or None.
 
-    A question is a worker `needs-owner` marker or a gatekeeper `escalate` verdict.
+    A question is a worker `needs-owner` marker or a gatekeeper `ask-owner`
+    marker (#113).
     """
-    verdicts, worker = parse_markers(comments, me)
-    asked = sorted([w["createdAt"] for w in worker if w["kind"] == "needs-owner"]
-                   + [v["createdAt"] for v in verdicts if v["verdict"] == "escalate"])
+    _, worker = parse_markers(comments, me)
+    asked = [w["createdAt"] for w in worker if w["kind"] == "needs-owner"]
+    asked += [c.created_at for c in comments
+              if c.author == me and ASK_OWNER_MARKER.match(c.body or "")]
     if not asked:
         return None
-    answers = owner_comments(comments, me, asked[-1])
+    answers = owner_comments(comments, me, max(asked))
     return answers[0] if answers else None
 
 

@@ -2,7 +2,7 @@
 """Print the next item the gatekeeper should do, as one JSON object. Read-only.
 
 1. The oldest open PR of mine whose action (`pr_state.py`) is a gatekeeper
-   action (`review`, `escalate`, `merge`): `{"kind": "pr", "number": N, "action": "...", ...}`.
+   action (`review`, `merge`): `{"kind": "pr", "number": N, "action": "...", ...}`.
 2. Else the oldest `auto:producer` issue without `validated` or `rejected`:
    `{"kind": "issue", "number": N}`.
 3. Else `{"kind": "none"}`.

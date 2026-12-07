@@ -16,7 +16,7 @@ def comment(body: str, login: str = "me", created: str = "t1", assoc: str = "NON
 
 class MarkerTests(unittest.TestCase):
     def test_fixed_sets(self):
-        self.assertEqual(set(GATEKEEPER_VERDICTS), {"changes-requested", "approve", "clean", "escalate"})
+        self.assertEqual(set(GATEKEEPER_VERDICTS), {"changes-requested", "approve", "clean"})
         self.assertEqual(set(WORKER_KINDS), {"response", "needs-owner"})
 
     def test_marker_line(self):
@@ -28,6 +28,7 @@ class MarkerTests(unittest.TestCase):
         comments = [
             comment("<!-- gatekeeper-loop: verdict=ci-report head=sha1 -->"),
             comment("<!-- gatekeeper-loop: note -->"),
+            comment("<!-- gatekeeper-loop: ask-owner round=1 head=sha1 -->"),
             comment("<!-- worker-loop: ci-attempt n=1 -->"),
         ]
         self.assertEqual(parse_markers(comments, "me"), ([], []))
@@ -77,8 +78,9 @@ class OwnerCommentTests(unittest.TestCase):
         self.assertEqual(owner_answer(comments, "me")["createdAt"], "t4")
         self.assertIsNone(owner_answer([comment("no question", created="t1")], "me"))
 
-    def test_gatekeeper_escalation_is_a_question(self):
-        comments = [comment("<!-- gatekeeper-loop: verdict=escalate round=3 head=s -->", created="t1")]
+    def test_gatekeeper_ask_owner_is_a_question(self):
+        # #113: the arbitration comment is a question to the owner, not a verdict.
+        comments = [comment("<!-- gatekeeper-loop: ask-owner round=3 head=s -->", created="t1")]
         self.assertIsNone(owner_answer(comments, "me"))
         comments.append(comment("Take (b).", login="maintainer", created="t2", assoc="COLLABORATOR"))
         self.assertEqual(owner_answer(comments, "me")["body"], "Take (b).")
