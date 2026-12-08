@@ -197,6 +197,15 @@ class ArbitrationTest(unittest.TestCase):
         self.assertEqual(decide(comments, labels=["blocked:owner"]), "wait-owner")
         self.assertEqual(decide(comments), "address-gatekeeper")
 
+    def test_answered_ask_owner_returns_to_the_gatekeeper(self):
+        # #113 G1.1: `changes-requested` -> worker response -> `ask-owner` ->
+        # owner answer. `post_ask_owner` removed `worker:done`, so the pending
+        # verdict would send the PR back to the worker; the answer returns it
+        # to the gatekeeper even with `blocked:owner` still set.
+        comments = [verdict(T0, "changes-requested"), response(T1), ask_owner(T2),
+                    comment(T3, "Go with (b).")]
+        self.assertEqual(decide(comments, labels=["blocked:owner"]), "review")
+
     def test_no_round_limit(self):
         comments = []
         for rnd in range(1, 8):

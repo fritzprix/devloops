@@ -116,6 +116,16 @@ def owner_answer(comments: list[PrComment], me: str) -> dict | None:
     return answers[0] if answers else None
 
 
+def ask_owner_answered(comments: list[PrComment], me: str) -> bool:
+    """True when the gatekeeper's latest `ask-owner` question has an owner answer after it (#113).
+
+    Only the gatekeeper's `ask-owner` counts here; an answer to a worker
+    `needs-owner` question stays on the worker path.
+    """
+    asked = [c.created_at for c in comments if c.author == me and ASK_OWNER_MARKER.match(c.body or "")]
+    return bool(asked) and bool(owner_comments(comments, me, max(asked)))
+
+
 # Every label the loops read or write. `doctor.py --labels` creates the missing
 # ones. `auto:<task>` labels are created when the producer files the first issue.
 LABELS = {

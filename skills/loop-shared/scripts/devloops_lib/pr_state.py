@@ -26,13 +26,16 @@ Rules, in this order:
    dispute, the gatekeeper asks the owner: one `ask-owner` comment plus
    `blocked:owner` (#113). It is a question, not a verdict, and does not
    consume a review round; an unresolved finding on its own never goes to the
-   owner.
+   owner. When the owner answers the `ask-owner`, the PR returns to the
+   gatekeeper (`review`) ahead of the pending `address-gatekeeper`, even while
+   `blocked:owner` is still set; the next verdict removes the label.
 10. An `approve` verdict at the head with green CI and no `blocked:owner` label
    goes to the gatekeeper (`merge`). `merge.py` merges at that head only.
 11. Without an update, `clean` waits for CI.
 
 `action` (each action belongs to one loop at most, so no PR goes to both):
-  review              gatekeeper  Not reviewed yet, or an update after the last verdict.
+  review              gatekeeper  Not reviewed yet, an update after the last verdict,
+                                  or an answered `ask-owner` (#113).
   merge               gatekeeper  Approved at the head, CI green, no `blocked:owner`.
   address-gatekeeper  worker      `changes-requested` at the head, without `worker:done`.
   resolve-conflict    worker      The PR has a merge conflict.
@@ -61,7 +64,8 @@ import sys
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import CI_FAILURE, CI_PENDING, CiSummary, PrComment, PullRequest
 from devloops_lib.issue_deps import pr_blockers
-from devloops_lib.markers import BLOCKED_OWNER_LABEL, WORKER_DONE_LABEL, owner_answer, owner_comments, parse_markers
+from devloops_lib.markers import (BLOCKED_OWNER_LABEL, WORKER_DONE_LABEL, ask_owner_answered,
+                                  owner_answer, owner_comments, parse_markers)
 
 GATEKEEPER_ACTIONS = frozenset({"review", "merge"})
 WORKER_ACTIONS = frozenset({"address-gatekeeper", "resolve-conflict", "fix-ci", "rebase"})
@@ -107,6 +111,8 @@ def decide(
                           f"{behind} commit(s) behind {pr.base_ref}; rebase onto the base")
     done = WORKER_DONE_LABEL in labels
     if last is not None and last["verdict"] == "changes-requested" and last.get("head") == head and not done:
+        if ask_owner_answered(comments, me):
+            return "review", "the owner answered the ask-owner; the gatekeeper reviews"
         return "address-gatekeeper", "changes requested; the worker answers"
     if ci.state == CI_PENDING:
         return "wait-ci", f"CI pending on the head ({', '.join(ci.pending)})"
