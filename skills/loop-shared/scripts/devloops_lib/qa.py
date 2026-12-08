@@ -36,7 +36,9 @@ def advance_merged(state: dict, merged: list[PullRequest], now: Callable[[], str
     """Add PRs merged after the cursor to `pendingTests`; move the cursor.
 
     A merged PR with `blocked:owner` is not queued: qa does no work on an item
-    with that label until the owner removes it (#108).
+    with that label until the owner removes it (#108). The cursor never moves to
+    or past such a PR, so removing the label returns the PR to the queue at the
+    next tick.
 
     First run (no cursor): set the cursor to the newest merge (or now) and queue
     nothing, so a new install does not test the whole history.
@@ -44,11 +46,24 @@ def advance_merged(state: dict, merged: list[PullRequest], now: Callable[[], str
     cursor = state.get("mergedCursor")
     pending = state.setdefault("pendingTests", {})
     tested = state.setdefault("tested", {})
+    merged = sorted(merged, key=lambda p: p.merged_at)
+    # Merged PRs with blocked:owner that this run skips and that are neither
+    # queued nor tested yet. The cursor must stay strictly before the earliest
+    # of them: once merged_at <= cursor, removing the label could never
+    # re-queue the PR, and the item would leave the queue forever.
+    parked = [p.merged_at for p in merged
+              if BLOCKED_OWNER_LABEL in p.labels and (cursor is None or p.merged_at > cursor)
+              and str(p.number) not in tested and str(p.number) not in pending]
     newest = max((p.merged_at for p in merged), default="")
+    if parked:
+        newest = max((p.merged_at for p in merged if p.merged_at < min(parked)), default="")
     if cursor is None:
-        state["mergedCursor"] = newest or now()
+        if parked:
+            state["mergedCursor"] = newest  # "" queues from the next run; stays recoverable
+        else:
+            state["mergedCursor"] = newest or now()
         return state
-    for pr in sorted(merged, key=lambda p: p.merged_at):
+    for pr in merged:
         key = str(pr.number)
         if pr.merged_at <= cursor or key in tested or key in pending:
             continue
