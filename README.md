@@ -13,7 +13,7 @@ Agent-loop skills for coding agents. A coding agent runs each loop as a skill (`
 `loop-shared` holds the shared code and the config template. The human does only these things:
 
 - adds `approved` to the issues that the worker may take,
-- answers `needs-owner` questions,
+- answers `blocked:owner` and `decision:owner` questions,
 - decides user-visible behavior, permissions, and security-sensitive changes when a loop escalates.
 
 ## Install
@@ -62,15 +62,15 @@ Several workers can run at the same time. Each tick takes a slot in `.devloops/s
 
 1. The worker opens a PR for an `approved` issue (`Fixes #N`) and adds `worker:done`.
 2. The gatekeeper reviews it: `changes-requested` sends it back to the worker, `clean` adds `gatekeeper:review-clean` and starts CI, and `approve` is possible only when the required checks are green at the head.
-3. The worker answers each finding (`fixed` or `declined`) and adds `worker:done` again. When the worker declines the same finding twice, the gatekeeper escalates to the owner with `needs-owner`.
-4. When the PR is approved at its head, the required checks are green, it is not a draft, it has no conflict, and it has no `needs-owner`, the gatekeeper merges it at that head. If the head moved, the merge does not happen and the PR returns to the queue.
+3. The worker answers each finding (`fixed` or `declined`) and adds `worker:done` again. When the worker declines the same finding twice, the gatekeeper escalates to the owner with `blocked:owner`.
+4. When the PR is approved at its head, the required checks are green, it is not a draft, it has no conflict, and it has no `blocked:owner`, the gatekeeper merges it at that head. If the head moved, the merge does not happen and the PR returns to the queue.
 5. After the merge, qa tests the base branch.
 
 One decider (`pr_state.py`) gives each PR its next action, for the worker and the gatekeeper. The comment markers and labels are in [skills/gatekeeper-loop/references/comment-format.md](skills/gatekeeper-loop/references/comment-format.md). The design decisions are in [docs/decisions.md](docs/decisions.md).
 
 ## Labels
 
-`approved`, `auto:producer`, `auto:<task>`, `validated`, `rejected`, `gatekeeper:review-clean`, `gatekeeper:changes-requested`, `gatekeeper:approved`, `worker:done`, `needs-owner`. `doctor.py --labels` creates the missing ones.
+`approved`, `auto:producer`, `auto:<task>`, `validated`, `rejected`, `gatekeeper:review-clean`, `gatekeeper:changes-requested`, `gatekeeper:approved`, `worker:done`, `blocked:owner`, `decision:owner`. `doctor.py --labels` creates the missing ones.
 
 ## Safety
 

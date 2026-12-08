@@ -12,7 +12,7 @@ Run the gatekeeper in a different agent chat from the worker. The chat that wrot
 ## Procedure
 
 1. Look at PRs. When a PR has an update after your last verdict (new head, `worker:done`, owner comment, or green CI after `clean`), review it and post a verdict. Failing CI goes to the worker, not to you. After your `changes-requested` at the head, the worker acts until it adds `worker:done`.
-2. Merge each PR whose action is `merge`: approved at the head, required checks green, not a draft, no conflict, no `needs-owner`.
+2. Merge each PR whose action is `merge`: approved at the head, required checks green, not a draft, no conflict, no `blocked:owner`.
 3. When no PR needs you, validate `auto:producer` issues (`validated` or `rejected`).
 4. Escalate when the worker declined the same `G` item twice, or when the decision is about security or unclear intent.
 
@@ -30,7 +30,7 @@ Run the gatekeeper in a different agent chat from the worker. The chat that wrot
   - One or more required `G` items: `changes-requested`. The PR goes to the worker.
   - No `G` item and CI is not green yet: `clean`. This adds `gatekeeper:review-clean` again, which starts PR CI.
   - No `G` item and CI is green at the head: `approve`. The script refuses `approve` when CI is not green (exit 2); then post `clean`.
-- **PR `escalate`**: post `verdict.py N --verdict escalate` with the declined items, both positions, and the decision that the owner must make. This adds `needs-owner`. The owner answers in a comment; that comment is the next update.
+- **PR `escalate`**: post `verdict.py N --verdict escalate` with the declined items, both positions, and the decision that the owner must make. This adds `blocked:owner`. The owner answers in a comment; that comment is the next update.
 - **PR `merge`**: `merge.py N`. It checks the state again and merges only at the approved head. Exit 1 (not merged): report the reason; the PR returns to the queue.
 - **Issue**: read the issue and its comments (`forge.py issue view N --comments`), and check the finding against `origin/<base>` (`git show`, `git grep`). `validated`: the evidence holds at the cited or another `file:line`. `rejected`: you cannot find it, it is fixed, or it duplicates an open issue (name it). Write the reason with `file:line` to a file outside the repository, then `issue_validation.py judge N --verdict validated|rejected --reason-file <file>`.
 

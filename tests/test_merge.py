@@ -2,7 +2,7 @@
 """Tests for the gatekeeper merge (merge.py) and the verdict poster (verdict.py).
 
 The merge cases cover a merge that must not happen: an approve at an old
-head, CI that is not green, a draft, a merge conflict, `needs-owner`, and a
+head, CI that is not green, a draft, a merge conflict, `blocked:owner`, and a
 head that moves between the decision and the merge.
 """
 import io
@@ -39,7 +39,7 @@ class MergeTest(unittest.TestCase):
             "CI failed": dict(checks=rollup("failed")),
             "draft": dict(draft=True),
             "conflict": dict(mergeable=False),
-            "needs-owner": dict(labels=("gatekeeper:approved", "needs-owner")),
+            "blocked:owner": dict(labels=("gatekeeper:approved", "blocked:owner")),
         }
         for name, args in cases.items():
             with self.subTest(case=name):
@@ -117,19 +117,19 @@ class VerdictTest(unittest.TestCase):
         self.post(forge, "approve")
         self.assertEqual(set(forge.prs[7].labels), {"gatekeeper:review-clean", "gatekeeper:approved"})
 
-    def test_escalate_sets_needs_owner_and_a_later_verdict_clears_it(self):
+    def test_escalate_sets_blocked_owner_and_a_later_verdict_clears_it(self):
         forge = LoopForge([make_pr()])
         self.post(forge, "escalate")
-        self.assertIn("needs-owner", forge.prs[7].labels)
+        self.assertIn("blocked:owner", forge.prs[7].labels)
         forge.comments[7].append(comment("2026-12-02T00:00:00Z", "Keep (a)."))
         self.post(forge, "changes-requested", 2)
-        self.assertNotIn("needs-owner", forge.prs[7].labels)
+        self.assertNotIn("blocked:owner", forge.prs[7].labels)
 
-    def test_worker_question_keeps_needs_owner(self):
-        forge = LoopForge([make_pr(labels=("needs-owner",))])
+    def test_worker_question_keeps_blocked_owner(self):
+        forge = LoopForge([make_pr(labels=("blocked:owner",))])
         forge.comments[7] = [comment(T1, "<!-- worker-loop: needs-owner -->\nWhich one?")]
         self.post(forge, "changes-requested")
-        self.assertIn("needs-owner", forge.prs[7].labels)
+        self.assertIn("blocked:owner", forge.prs[7].labels)
 
     def test_head_moved_while_approving_removes_the_approved_label(self):
         forge = LoopForge([make_pr()])

@@ -10,9 +10,10 @@ candidate, whoever filed it. An approved issue is excluded when:
 - it has a label in EXCLUDED_LABELS, or someone else is assigned,
 - an open PR closes it, or a merged PR closed it and it was not reopened after the merge,
 - it is a parent issue (it has sub-issues),
-- it has `needs-owner` without an owner answer, or an open blocker.
-A `needs-owner` issue whose question was answered is a candidate with
-`ownerAnswer` set: remove the label and follow that comment.
+- it has `blocked:owner` without an owner answer, or an open blocker.
+A `blocked:owner` issue whose question was answered is a candidate with
+`ownerAnswer` set: remove the label and follow that comment. A `decision:owner`
+issue is never excluded: the loops continue on the draft.
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from devloops_lib import worker_state
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import Issue, PullRequest
 from devloops_lib.issue_deps import closing_refs, open_blockers
-from devloops_lib.markers import NEEDS_OWNER_LABEL, owner_answer
+from devloops_lib.markers import BLOCKED_OWNER_LABEL, owner_answer
 
 EXCLUDED_LABELS = frozenset({"wontfix", "duplicate", "invalid", "question", "rejected"})
 APPROVED_LABEL = "approved"
@@ -76,10 +77,10 @@ def waiting_reason(forge: Forge, issue: Issue, me: str) -> tuple[str | None, dic
     if children:
         return f"parent issue with sub-issues #{', #'.join(map(str, children))}", None
     answer = None
-    if NEEDS_OWNER_LABEL in issue.labels:
+    if BLOCKED_OWNER_LABEL in issue.labels:
         answer = owner_answer(forge.list_comments(issue.number), me)
         if answer is None:
-            return f"{NEEDS_OWNER_LABEL}: waiting for the owner's answer", None
+            return f"{BLOCKED_OWNER_LABEL}: waiting for the owner's answer", None
     blockers = open_blockers(forge, issue.number)
     if blockers:
         return f"blocked by open #{', #'.join(map(str, blockers))}", answer

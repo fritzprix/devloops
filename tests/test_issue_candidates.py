@@ -121,10 +121,10 @@ class WaitingTest(CandidateCase):
             with self.assertRaises(ForgeError):
                 self.run_list()
 
-    def test_needs_owner_waits_for_an_owner_answer(self):
-        self.issue(1, labels=("approved", "needs-owner"))
+    def test_blocked_owner_waits_for_an_owner_answer(self):
+        self.issue(1, labels=("approved", "blocked:owner"))
         self.forge.comments[1] = [marked("2026-11-02T00:00:00Z", "worker-loop: needs-owner")]
-        self.assertEqual(self.run_list()[1], {1: "needs-owner: waiting for the owner's answer"})
+        self.assertEqual(self.run_list()[1], {1: "blocked:owner: waiting for the owner's answer"})
         self.forge.comments[1].append(marked("2026-11-02T01:00:00Z", "gatekeeper-loop: note"))
         self.forge.comments[1].append(comment("2026-11-02T02:00:00Z", "me too", "stranger", "NONE"))
         self.assertEqual(self.run_list()[0], [])
@@ -132,8 +132,16 @@ class WaitingTest(CandidateCase):
         candidates, _ = issue_candidates.list_candidates(self.forge, ME, "worker")
         self.assertEqual(candidates[0]["ownerAnswer"]["body"], "Use (a).")
 
+    def test_decision_owner_stays_a_candidate(self):
+        # #108: decision:owner asks for a criterion; the loops continue on the draft.
+        self.issue(1, labels=("approved", "decision:owner"))
+        self.forge.comments[1] = [marked("2026-11-02T00:00:00Z", "worker-loop: needs-owner")]
+        candidates, excluded = issue_candidates.list_candidates(self.forge, ME, "worker")
+        self.assertEqual([c["number"] for c in candidates], [1])
+        self.assertEqual(excluded, [])
+
     def test_answered_issue_still_waits_on_an_open_blocker(self):
-        self.issue(1, labels=("approved", "needs-owner"))
+        self.issue(1, labels=("approved", "blocked:owner"))
         self.forge.comments[1] = [marked("2026-11-02T00:00:00Z", "worker-loop: needs-owner"),
                                   comment("2026-11-03T00:00:00Z", "Use (a).")]
         self.forge.blockers[1] = [Blocker(9, "open")]

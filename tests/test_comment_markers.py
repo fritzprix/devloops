@@ -5,8 +5,9 @@ from __future__ import annotations
 import unittest
 
 from devloops_lib.forge.models import PrComment
-from devloops_lib.markers import (GATEKEEPER_VERDICTS, LABELS, WORKER_KINDS, is_owner_comment, marker,
-                                  owner_answer, owner_comments, parse_markers)
+from devloops_lib.markers import (BLOCKED_OWNER_LABEL, DECISION_OWNER_LABEL, GATEKEEPER_VERDICTS, LABELS,
+                                  WORKER_KINDS, is_owner_comment, marker, owner_answer, owner_comments,
+                                  parse_markers)
 
 
 def comment(body: str, login: str = "me", created: str = "t1", assoc: str = "NONE") -> PrComment:
@@ -87,7 +88,15 @@ class LabelSetTest(unittest.TestCase):
     def test_the_label_set_is_the_target_set(self):
         self.assertEqual(set(LABELS), {
             "approved", "auto:producer", "validated", "rejected", "gatekeeper:review-clean",
-            "gatekeeper:changes-requested", "gatekeeper:approved", "worker:done", "needs-owner"})
+            "gatekeeper:changes-requested", "gatekeeper:approved", "worker:done",
+            "blocked:owner", "decision:owner"})
+
+    def test_owner_labels_are_the_contract_constants(self):
+        # #108: blocked:owner stops work, decision:owner continues on the draft.
+        self.assertEqual(BLOCKED_OWNER_LABEL, "blocked:owner")
+        self.assertEqual(DECISION_OWNER_LABEL, "decision:owner")
+        self.assertIn(BLOCKED_OWNER_LABEL, LABELS)
+        self.assertIn(DECISION_OWNER_LABEL, LABELS)
 
 
 if __name__ == "__main__":

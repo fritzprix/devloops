@@ -27,8 +27,8 @@ CLI:
   worker_state.py list                                           print every live claim, by ref
   worker_state.py status                                         every slot, claim, and orphaned slot
 
-Owner questions live on the forge (the `needs-owner` label and loop comment
-markers), not here.
+Owner questions live on the forge (the `blocked:owner` and `decision:owner`
+labels and loop comment markers), not here.
 """
 from __future__ import annotations
 

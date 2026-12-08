@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from typing import Any, Dict, List, Optional
 
 from devloops_lib.forge import (
@@ -667,8 +668,8 @@ class ForgeContract:
 
     def test_labels_list_and_ensure(self):
         assert "approved" in self.forge.list_labels()
-        self.forge.ensure_label("needs-owner", description="Waiting for the owner")
-        assert "needs-owner" in self.forge.list_labels()
+        self.forge.ensure_label("blocked:owner", description="Work is stopped until the owner acts")
+        assert "blocked:owner" in self.forge.list_labels()
 
     # -- issue dependencies  -------------------------------------
     # Self-contained: every binding (in-memory fakes and the live server)
@@ -708,11 +709,36 @@ class ForgeContract:
 
     # -- pull request merge  ------------------------------------
 
-    def _pick_mergeable_pr(self):
-        open_prs = self.forge.list_prs(state="open")
-        mergeable = [p for p in open_prs if p.mergeable is True and not p.is_draft]
-        assert mergeable, f"expected at least one open mergeable PR, got {open_prs}"
-        return mergeable[0]
+    def _pick_mergeable_pr(self, timeout: float = 60.0, interval: float = 2.0):
+        """The first open mergeable PR, waiting for the forge's mergeability check.
+
+        Live Gitea/Forgejo compute mergeability asynchronously after a PR is
+        created, so right after seeding every PR can still read mergeable=False.
+        Polling for the computation removes that race; an in-memory forge answers
+        on the first read and never sleeps.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            open_prs = self.forge.list_prs(state="open")
+            mergeable = [p for p in open_prs if p.mergeable is True and not p.is_draft]
+            if mergeable:
+                return mergeable[0]
+            if time.monotonic() >= deadline:
+                assert mergeable, f"expected at least one open mergeable PR, got {open_prs}"
+            time.sleep(interval)
+
+    def _merge_with_transient_retry(self, pr, attempts: int = 3) -> None:
+        """Merge at the head, retrying the transient 405 the live forges answer
+        while their async mergeability check is still converging
+        ("Please try again later"). Any other error fails at once."""
+        for attempt in range(attempts):
+            try:
+                self.forge.merge_pr(pr.number, pr.head_sha)
+                return
+            except ForgeError as e:
+                if attempt + 1 >= attempts or "Please try again later" not in str(e):
+                    raise
+                time.sleep(2.0)
 
     def test_merge_pr_rejects_mismatched_head_sha(self):
         import pytest
@@ -726,5 +752,5 @@ class ForgeContract:
 
     def test_merge_pr_merges_when_head_sha_matches(self):
         pr = self._pick_mergeable_pr()
-        self.forge.merge_pr(pr.number, pr.head_sha)
+        self._merge_with_transient_retry(pr)
         assert all(p.number != pr.number for p in self.forge.list_prs(state="open"))

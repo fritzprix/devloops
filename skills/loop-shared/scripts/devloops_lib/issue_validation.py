@@ -3,13 +3,15 @@
 
 Usage:
   issue_validation.py next
-      -> JSON of the oldest open `auto:producer` issue without `validated` or `rejected`,
-         or `NONE` (exit 1).
+      -> JSON of the oldest open `auto:producer` issue without `validated` or `rejected`
+         and without `blocked:owner`, or `NONE` (exit 1).
   issue_validation.py judge N --verdict validated|rejected --reason-file F
       -> append the reason and evidence to the issue body, then add the verdict label.
 
 The gatekeeper only judges validity. This script never adds `approved`, closes
 issues, comments, or changes a label other than `validated` / `rejected`.
+An issue with `blocked:owner` gets no validation until the owner removes the
+label (#108).
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import sys
 from pathlib import Path
 
 from devloops_lib.forge.base import Forge, ForgeError
+from devloops_lib.markers import BLOCKED_OWNER_LABEL
 
 PRODUCER_LABEL = "auto:producer"
 VERDICTS = ("validated", "rejected")
@@ -38,7 +41,7 @@ def is_unjudged_producer_issue(labels: list[str] | tuple[str, ...]) -> bool:
 
 def next_issue(forge: Forge) -> dict | None:
     candidates = [i for i in forge.list_issues(state="open", labels=[PRODUCER_LABEL], limit=100)
-                  if is_unjudged_producer_issue(i.labels)]
+                  if is_unjudged_producer_issue(i.labels) and BLOCKED_OWNER_LABEL not in i.labels]
     if not candidates:
         return None
     oldest = min(candidates, key=lambda i: (i.created_at, i.number))

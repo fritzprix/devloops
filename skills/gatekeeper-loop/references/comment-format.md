@@ -108,7 +108,8 @@ The worker posts one `response` for each `changes-requested` verdict, after its 
 | `gatekeeper:review-clean` | gatekeeper | The review is clean at the head. Adding it starts PR CI. Each `clean` verdict removes it and adds it again. |
 | `gatekeeper:approved` | gatekeeper | Approved at the head. The gatekeeper merges when CI is green. |
 | `worker:done` | worker | The worker pushed or answered after the last verdict. Each verdict removes it. |
-| `needs-owner` | worker or gatekeeper | Waiting for the owner. All loops leave the item alone until the owner answers in a comment or removes the label. |
+| `blocked:owner` | worker or gatekeeper | Work is stopped until the owner acts. No loop works on the item until the owner answers in a comment or removes the label. |
+| `decision:owner` | worker or gatekeeper | A loop asks the owner to set a criterion. The comment holds the concrete draft and the loops continue on it. No queue excludes this label. |
 
 Labels show the state and start CI. The markers decide. Unmarked owner comments after the last gatekeeper marker make the PR `review`, except after `changes-requested` at the head without `worker:done`: then the worker reads them while it addresses the verdict.
 

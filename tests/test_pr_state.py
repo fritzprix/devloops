@@ -78,11 +78,11 @@ class ChangesRequestedTest(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(decide([verdict(T0, kind)], labels=["worker:done"]), "review")
 
-    def test_owner_answer_to_needs_owner_goes_back_to_the_worker(self):
+    def test_owner_answer_to_blocked_owner_goes_back_to_the_worker(self):
         comments = [verdict(T0, "changes-requested"), marked(T1, "worker-loop: needs-owner")]
-        self.assertEqual(decide(comments, labels=["needs-owner"]), "wait-owner")
+        self.assertEqual(decide(comments, labels=["blocked:owner"]), "wait-owner")
         comments.append(comment(T2, "(a)"))
-        self.assertEqual(decide(comments, labels=["needs-owner"]), "address-gatekeeper")
+        self.assertEqual(decide(comments, labels=["blocked:owner"]), "address-gatekeeper")
 
 
 class FailingCiTest(unittest.TestCase):
@@ -92,8 +92,8 @@ class FailingCiTest(unittest.TestCase):
                 self.assertEqual(decide([verdict(T0, kind)], "failed"), "fix-ci")
         self.assertEqual(decide([], "failed"), "fix-ci")
 
-    def test_needs_owner_and_blockers_do_not_hide_failing_ci(self):
-        self.assertEqual(decide([marked(T1, "worker-loop: needs-owner")], "failed", labels=["needs-owner"]), "fix-ci")
+    def test_blocked_owner_and_blockers_do_not_hide_failing_ci(self):
+        self.assertEqual(decide([marked(T1, "worker-loop: needs-owner")], "failed", labels=["blocked:owner"]), "fix-ci")
         self.assertEqual(decide([verdict(T0, "clean")], "failed", blockers=[9]), "fix-ci")
 
     def test_a_superseded_cancelled_run_is_not_a_failure(self):
@@ -133,7 +133,7 @@ class NoUpdateTest(unittest.TestCase):
 
 
 class MergeConditionTest(unittest.TestCase):
-    """`merge` needs approve at the current head, green CI, no draft, no conflict, no needs-owner."""
+    """`merge` needs approve at the current head, green CI, no draft, no conflict, no blocked:owner."""
 
     APPROVED = [verdict(T0, "approve")]
 
@@ -151,15 +151,15 @@ class MergeConditionTest(unittest.TestCase):
         self.assertEqual(decide(self.APPROVED, "running"), "wait-ci")
         self.assertEqual(decide(self.APPROVED, "green", required=["e2e"]), "wait-ci")
 
-    def test_draft_conflict_needs_owner_and_blocker_stop_the_merge(self):
+    def test_draft_conflict_blocked_owner_and_blocker_stop_the_merge(self):
         self.assertEqual(decide(self.APPROVED, draft=True), "draft")
         self.assertEqual(decide(self.APPROVED, mergeable=False), "resolve-conflict")
-        self.assertEqual(decide(self.APPROVED, labels=["needs-owner"]), "wait-owner")
+        self.assertEqual(decide(self.APPROVED, labels=["blocked:owner"]), "wait-owner")
         self.assertEqual(decide(self.APPROVED, blockers=[9]), "blocked")
 
-    def test_answered_needs_owner_still_blocks_the_merge_until_the_label_goes(self):
+    def test_answered_blocked_owner_still_blocks_the_merge_until_the_label_goes(self):
         comments = [verdict(T0, "escalate"), comment(T1, "Approved by me."), verdict(T2, "approve")]
-        self.assertEqual(decide(comments, labels=["needs-owner"]), "wait-owner")
+        self.assertEqual(decide(comments, labels=["blocked:owner"]), "wait-owner")
         self.assertEqual(decide(comments), "merge")
 
 
@@ -192,10 +192,10 @@ class WaitTest(unittest.TestCase):
             with self.subTest(checks=checks):
                 self.assertEqual(decide([comment(T3, "note")], checks), "wait-ci")
 
-    def test_blocker_conflict_and_needs_owner(self):
+    def test_blocker_conflict_and_blocked_owner(self):
         self.assertEqual(decide(blockers=[9]), "blocked")
         self.assertEqual(decide(mergeable=False), "resolve-conflict")
-        self.assertEqual(decide(labels=["needs-owner"]), "wait-owner")
+        self.assertEqual(decide(labels=["blocked:owner"]), "wait-owner")
 
 
 class QueueTest(unittest.TestCase):
@@ -282,8 +282,8 @@ class RebaseAfterBlockersTest(unittest.TestCase):
         comments = [verdict(T0, "clean"), verdict(T1, "changes-requested")]
         self.assertEqual(decide(comments, all_blockers=[9]), "address-gatekeeper")
 
-    def test_needs_owner_parks_over_rebase(self):
-        self.assertEqual(decide([verdict(T0, "clean")], labels=["needs-owner"], all_blockers=[9]), "wait-owner")
+    def test_blocked_owner_parks_over_rebase(self):
+        self.assertEqual(decide([verdict(T0, "clean")], labels=["blocked:owner"], all_blockers=[9]), "wait-owner")
 
     def test_failing_ci_still_goes_first(self):
         self.assertEqual(decide([verdict(T0, "clean")], "failed", all_blockers=[9]), "fix-ci")

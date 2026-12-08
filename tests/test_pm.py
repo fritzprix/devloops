@@ -59,6 +59,18 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(counters, {"approvedIssues": 1, "prsNeedingWorker": 1, "prsNeedingReview": 1,
                                     "mergedToTest": 1})
 
+    def test_blocked_owner_items_count_nowhere(self):
+        # #108: the PM counters reuse the loop deciders, so a blocked:owner
+        # issue or PR counts in no PM queue.
+        forge = LoopForge(
+            prs=[make_pr(5, labels=("blocked:owner",), checks=rollup("green"))],
+            issues=[make_issue(12, labels=("approved", "blocked:owner"))],
+        )
+        with patch.object(pm_pipeline.loop_state, "load", return_value={"mergedCursor": "2026-11-01T00:00:00Z"}):
+            counters = pm_pipeline.fetch_pipeline(forge, CFG)
+        self.assertEqual(counters, {"approvedIssues": 0, "prsNeedingWorker": 0, "prsNeedingReview": 0,
+                                    "mergedToTest": 0})
+
 
 class CloseTest(unittest.TestCase):
     def test_only_closing_keywords_link_issues(self):
