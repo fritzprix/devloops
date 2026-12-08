@@ -26,16 +26,18 @@ Rules, in this order:
    dispute, the gatekeeper asks the owner: one `ask-owner` comment plus
    `blocked:owner` (#113). It is a question, not a verdict, and does not
    consume a review round; an unresolved finding on its own never goes to the
-   owner. When the owner answers the `ask-owner`, the PR returns to the
-   gatekeeper (`review`) ahead of the pending `address-gatekeeper`, even while
-   `blocked:owner` is still set; the next verdict removes the label.
+   owner. When the owner answers an `ask-owner` newer than the last verdict,
+   the PR returns to the gatekeeper (`review`) ahead of the pending
+   `address-gatekeeper`, even while `blocked:owner` is still set; the next
+   verdict removes the label, and a verdict posted after the answer sends the
+   PR back to the worker.
 10. An `approve` verdict at the head with green CI and no `blocked:owner` label
    goes to the gatekeeper (`merge`). `merge.py` merges at that head only.
 11. Without an update, `clean` waits for CI.
 
 `action` (each action belongs to one loop at most, so no PR goes to both):
   review              gatekeeper  Not reviewed yet, an update after the last verdict,
-                                  or an answered `ask-owner` (#113).
+                                  or an `ask-owner` answered after the last verdict (#113).
   merge               gatekeeper  Approved at the head, CI green, no `blocked:owner`.
   address-gatekeeper  worker      `changes-requested` at the head, without `worker:done`.
   resolve-conflict    worker      The PR has a merge conflict.
@@ -111,7 +113,7 @@ def decide(
                           f"{behind} commit(s) behind {pr.base_ref}; rebase onto the base")
     done = WORKER_DONE_LABEL in labels
     if last is not None and last["verdict"] == "changes-requested" and last.get("head") == head and not done:
-        if ask_owner_answered(comments, me):
+        if ask_owner_answered(comments, me, after=last["createdAt"]):
             return "review", "the owner answered the ask-owner; the gatekeeper reviews"
         return "address-gatekeeper", "changes requested; the worker answers"
     if ci.state == CI_PENDING:

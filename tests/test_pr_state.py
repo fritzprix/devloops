@@ -14,7 +14,8 @@ from devloops_lib import pr_state
 from tests.loop_fakes import (ME, OLD, LoopForge, ask_owner, comment, make_issue, make_pr, marked, response,
                               rollup, verdict)
 
-T0, T1, T2, T3 = ("2026-11-29T10:00:00Z", "2026-11-29T10:30:00Z", "2026-11-29T11:00:00Z", "2026-11-29T12:00:00Z")
+T0, T1, T2, T3, T4 = ("2026-11-29T10:00:00Z", "2026-11-29T10:30:00Z", "2026-11-29T11:00:00Z",
+                      "2026-11-29T12:00:00Z", "2026-11-29T13:00:00Z")
 
 
 def decide(comments=(), checks="green", labels=(), blockers=(), all_blockers=None, required=(),
@@ -205,6 +206,14 @@ class ArbitrationTest(unittest.TestCase):
         comments = [verdict(T0, "changes-requested"), response(T1), ask_owner(T2),
                     comment(T3, "Go with (b).")]
         self.assertEqual(decide(comments, labels=["blocked:owner"]), "review")
+
+    def test_a_new_verdict_after_an_answered_ask_owner_goes_back_to_the_worker(self):
+        # #113 round 2 (G1.1): the answer unblocks the pending verdict once.
+        # After the gatekeeper posts a new `changes-requested`, the worker owes
+        # that verdict again; the answered question must not loop to `review`.
+        comments = [verdict(T0, "changes-requested"), response(T1), ask_owner(T2),
+                    comment(T3, "Go with (b)."), verdict(T4, "changes-requested", rnd=2)]
+        self.assertEqual(decide(comments), "address-gatekeeper")
 
     def test_no_round_limit(self):
         comments = []

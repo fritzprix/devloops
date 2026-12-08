@@ -116,13 +116,18 @@ def owner_answer(comments: list[PrComment], me: str) -> dict | None:
     return answers[0] if answers else None
 
 
-def ask_owner_answered(comments: list[PrComment], me: str) -> bool:
-    """True when the gatekeeper's latest `ask-owner` question has an owner answer after it (#113).
+def ask_owner_answered(comments: list[PrComment], me: str, after: str | None = None) -> bool:
+    """True when a gatekeeper `ask-owner` newer than `after` has an owner answer after it (#113).
 
     Only the gatekeeper's `ask-owner` counts here; an answer to a worker
-    `needs-owner` question stays on the worker path.
+    `needs-owner` question stays on the worker path. `after` bounds the
+    question by the caller's event: an answered question older than it has
+    already been acted on and must not fire again, or a verdict posted after
+    the answer would route the PR back to `review` forever.
     """
-    asked = [c.created_at for c in comments if c.author == me and ASK_OWNER_MARKER.match(c.body or "")]
+    asked = [c.created_at for c in comments
+             if c.author == me and ASK_OWNER_MARKER.match(c.body or "")
+             and (after is None or c.created_at > after)]
     return bool(asked) and bool(owner_comments(comments, me, max(asked)))
 
 
