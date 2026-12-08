@@ -193,6 +193,22 @@ class WorkerStateTest(unittest.TestCase):
         self.assertIn("worker", status["workers"])
         self.assertNotIn("skipped", status["workers"])
 
+    def test_a_write_never_re_persists_a_legacy_skipped_key(self):
+        # #112/D-022: load_records strips the legacy top-level `skipped` entry
+        # and so do writes: `update()` — and every write that goes through it,
+        # `acquire_slot` included — drops the dead key instead of saving it back.
+        self.hold("worker")
+        data = json.loads(self.claims.read_text(encoding="utf-8"))
+        data["skipped"] = {"2390": {"reason": "old skip", "updatedAt": "2026-11-27T00:00:00Z"}}
+        self.claims.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        worker_slots.update(lambda records: None, self.claims)
+        self.assertNotIn("skipped", json.loads(self.claims.read_text(encoding="utf-8")))
+        data = json.loads(self.claims.read_text(encoding="utf-8"))
+        data["skipped"] = {"2390": {"reason": "old skip"}}
+        self.claims.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        worker_slots.acquire_slot(Owner("test", "anon"), "acquire-token", path=self.claims)
+        self.assertNotIn("skipped", json.loads(self.claims.read_text(encoding="utf-8")))
+
     def test_leftover_lock_file_does_not_block_claims(self):
         # A kernel lock has no stale state: a crashed writer's file is harmless.
         self.claims.with_name("claims.json.lock").write_text("")
