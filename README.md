@@ -1,0 +1,36 @@
+# devloops v2
+
+Minimal agent loop skills for autonomous issue implementation and PR review.
+All state lives in the forge (labels, comments, PRs) and a lightweight claim lock—no state database.
+
+## Install
+
+```bash
+npx skills add <owner>/<repo>
+```
+
+This installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`).
+
+## Skills
+
+- `skills/forge`: Shared forge adapter with 9 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
+- `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
+
+## Configuration (`.devloops.yml`)
+
+| Field | Default | Description |
+|---|---|---|
+| `forge` | `github` | `github` or `forgejo` (stub) |
+| `claim` | `local` | `local` (git common dir) or `git-ref` (stub) |
+| `mode` | `high` | `high` (human merges) or `low` (gatekeeper merges) |
+| `test_cmd` | — | Test command run by worker and gatekeeper |
+| `coverage_cmd` | *(empty)* | Optional coverage command |
+| `coverage_min` | `80` | Minimum coverage percentage when `coverage_cmd` is set |
+| `stuck_rounds` | `10` | Consecutive rounds on a finding before `blocked:human` |
+| `claim_ttl_min` | `60` | Claim lock TTL in minutes |
+
+## Labels
+
+- `approved`: Added by a human to mark an issue ready for workers.
+- `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).

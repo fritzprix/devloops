@@ -1,0 +1,114 @@
+# Forge Adapter Interface
+
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 9 subcommands.
+
+## Conventions
+
+- Run from inside a git repository; the target repository is resolved from `git remote get-url origin`.
+- `stdout` emits exactly one valid JSON value on success.
+- `stderr` receives error messages; exit status is non-zero on failure.
+- Comments are append-only (no delete/edit operation).
+
+## Subcommands
+
+### `list_issues <label>`
+Lists open issues carrying `<label>`.
+
+Output:
+```json
+[
+  {"number": 1, "title": "Fix bug", "body": "...", "labels": ["approved"]}
+]
+```
+
+### `list_prs <base>`
+Lists open PRs targeting branch `<base>`.
+
+Output:
+```json
+[
+  {
+    "number": 12,
+    "title": "Fix bug",
+    "head": "devloops/issue-1",
+    "head_sha": "abc123...",
+    "base": "main",
+    "draft": false,
+    "labels": []
+  }
+]
+```
+
+### `get_pr <pr>`
+Returns details for PR `<pr>`.
+`mergeable` is `true`, `false`, or `null` (when the forge has not yet computed mergeability).
+
+Output:
+```json
+{
+  "number": 12,
+  "title": "Fix bug",
+  "head": "devloops/issue-1",
+  "head_sha": "abc123...",
+  "base": "main",
+  "draft": false,
+  "mergeable": true,
+  "body": "Closes #1\n...",
+  "labels": []
+}
+```
+
+### `create_pr <base> <head> <title> <body>`
+Creates a PR from `<head>` into `<base>`.
+
+Output:
+```json
+{"number": 12, "url": "https://github.com/owner/repo/pull/12"}
+```
+
+### `label_add <target> <label>`
+Adds `<label>` to issue or PR number `<target>`.
+
+Output:
+```json
+{"ok": true, "target": 12, "label": "blocked:human"}
+```
+
+### `comment_add <target> <body>`
+Appends a comment to issue or PR number `<target>`.
+
+Output:
+```json
+{"ok": true, "target": 12, "url": "https://github.com/owner/repo/issues/12#issuecomment-..."}
+```
+
+### `comment_list <target>`
+Lists comments on issue or PR number `<target>` in chronological order.
+
+Output:
+```json
+[
+  {
+    "id": "IC_...",
+    "author": "octocat",
+    "body": "...",
+    "created_at": "2026-01-01T00:00:00Z"
+  }
+]
+```
+
+### `ci_status <sha>`
+Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, or `"pending"`.
+
+Output:
+```json
+"pass"
+```
+
+### `merge <pr> <expect_head>`
+Merges PR `<pr>` only if its current head SHA matches `<expect_head>`. Fails with non-zero exit if the head SHA has moved.
+
+Output:
+```json
+{"ok": true, "pr": 12, "head_sha": "abc123..."}
+```

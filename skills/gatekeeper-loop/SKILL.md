@@ -1,0 +1,41 @@
+---
+name: gatekeeper-loop
+description: Runs one devloops gatekeeper tick: reviews devloops PRs with finding tracking, marks stuck PRs blocked:human, and merges approved PRs in low mode.
+---
+
+# gatekeeper-loop
+
+Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill script; never uses native PR review APIs and never deletes comments.
+
+## Setup
+
+- Read `.devloops.yml`: `forge` (default `github`), `mode` (`high`|`low`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `stuck_rounds` (default `10`).
+- `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
+- **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
+- **Valid verdict**: most recent `<!-- devloops:verdict ... -->` comment whose `head=<sha>` matches the PR's current `head_sha`.
+
+## Tick
+
+1. **Merge (`low` mode only)**:
+   - For each target PR with valid verdict `result=approve`, `ci_status(head_sha)` = `pass`, and `mergeable: true`, call `merge <pr> <head_sha>`.
+   - In `high` mode, humans merge; skip this step.
+
+2. **Review one target PR without a verdict for its current `head_sha`**:
+   - Read `get_pr <pr>` (body) and `comment_list <pr>`; find the most recent previous verdict comment (may be for an older `head_sha`).
+   - Check out the PR branch in a temporary `git worktree` (remove it when done).
+   - **Evidence & Tests**: open and verify every `file:line` in `## Evidence`, and check that `## Tests` is present. Missing or inaccurate Evidence/Tests is a finding.
+   - **Run checks**: run `test_cmd` in your worktree. If `coverage_cmd` is set, run it and check against `coverage_min`. Test failure or coverage below `coverage_min` is a finding.
+   - **Diff review**: inspect `git diff origin/<base>...HEAD`. Record a finding with `path:line` for each defect.
+   - If there are any findings, `result=changes`; otherwise `result=approve`.
+
+3. **Finding tracking & verdict comment**:
+   - Compare current findings against the previous verdict comment body first.
+   - Reuse the prior ID for each still-unresolved finding and increment its count (`count + 1`).
+   - Drop resolved findings.
+   - Assign new IDs (`G1`, `G2`, ...) with count `1` to new findings (including missing Evidence/Tests, test failure, and coverage failure).
+   - Post one comment via `comment_add <pr> <body>` containing:
+     - Marker: `<!-- devloops:verdict head=<sha> result=approve|changes findings=G1:3,G2:1 -->` (use `findings=` when `approve`).
+     - One line per finding: `- [G1] path:line — text`.
+
+4. **Stuck check (both `high` and `low` modes)**:
+   - If any finding's count is `>= stuck_rounds`, call `label_add <pr> blocked:human`.

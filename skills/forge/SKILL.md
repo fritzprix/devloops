@@ -1,0 +1,46 @@
+---
+name: forge
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 9 JSON subcommands.
+---
+
+# forge
+
+Shared forge adapter used by `worker-loop` and `gatekeeper-loop`.
+Kept as a skill so `npx skills add` installs it alongside the loop skills.
+
+## Script Selection
+
+Read `forge` from `.devloops.yml` (default: `github`):
+- `github` -> `skills/forge/github.sh` (requires `gh` and `jq`)
+- `forgejo` -> `skills/forge/forgejo.sh` (phase 1 stub)
+
+When installed via `npx skills add`, invoke the script from this skill's directory (the directory containing this `SKILL.md`).
+
+## Invocation
+
+Run from the target repository's working directory. The repo is derived from `git remote get-url origin`.
+
+```bash
+<forge-dir>/github.sh <subcommand> [args...]
+```
+
+- stdout: exactly one JSON value.
+- stderr: error messages (with non-zero exit code).
+
+## Operations
+
+See `interface.md` in this directory for exact arguments and JSON outputs:
+- `list_issues <label>`
+- `list_prs <base>`
+- `get_pr <pr>`
+- `create_pr <base> <head> <title> <body>`
+- `label_add <target> <label>`
+- `comment_add <target> <body>`
+- `comment_list <target>`
+- `ci_status <sha>`
+- `merge <pr> <expect_head>`
+
+## Rules
+
+- Comments are append-only (never delete or edit comments).
+- Diffs are read locally in a git worktree via `git diff <base>...<head>`, not via forge API.

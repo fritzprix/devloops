@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() {
+  printf 'forge/github: %s\n' "$*" >&2
+  exit 1
+}
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"
+}
+
+resolve_repo() {
+  local url
+  url="$(git remote get-url origin 2>/dev/null)" || die "no git remote 'origin' in current directory"
+  url="${url%.git}"
+  if [[ "$url" =~ ^https?://[^/]+/(.+/.+)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  elif [[ "$url" =~ ^ssh://[^/]+/(.+/.+)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  elif [[ "$url" =~ ^[^@]+@[^:]+:(.+/.+)$ ]]; then
+    printf '%s\n' "${BASH_REMATCH[1]}"
+  else
+    die "unsupported git remote URL: $url"
+  fi
+}
+
+require_cmd git
+require_cmd gh
+require_cmd jq
+
+subcmd="${1:-}"
+[[ -n "$subcmd" ]] || die "usage: github.sh <subcommand> [args...]"
+shift
+
+REPO="$(resolve_repo)"
+
+case "$subcmd" in
+  list_issues)
+    [[ $# -eq 1 ]] || die "usage: github.sh list_issues <label>"
+    label="$1"
+    gh issue list --repo "$REPO" --state open --label "$label" --limit 100 \
+      --json number,title,body,labels \
+      | jq '[.[] | {number, title, body, labels: [.labels[].name]}]'
+    ;;
+
+  list_prs)
+    [[ $# -eq 1 ]] || die "usage: github.sh list_prs <base>"
+    base="$1"
+    gh pr list --repo "$REPO" --state open --base "$base" --limit 100 \
+      --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels \
+      | jq '[.[] | {
+          number,
+          title,
+          head: .headRefName,
+          head_sha: .headRefOid,
+          base: .baseRefName,
+          draft: .isDraft,
+          labels: [.labels[].name]
+        }]'
+    ;;
+
+  get_pr)
+    [[ $# -eq 1 ]] || die "usage: github.sh get_pr <pr>"
+    pr="$1"
+    gh pr view "$pr" --repo "$REPO" \
+      --json number,title,headRefName,headRefOid,baseRefName,isDraft,mergeable,body,labels \
+      | jq '{
+          number,
+          title,
+          head: .headRefName,
+          head_sha: .headRefOid,
+          base: .baseRefName,
+          draft: .isDraft,
+          mergeable: (if .mergeable == "MERGEABLE" then true elif .mergeable == "CONFLICTING" then false else null end),
+          body,
+          labels: [.labels[].name]
+        }'
+    ;;
+
+  create_pr)
+    [[ $# -eq 4 ]] || die "usage: github.sh create_pr <base> <head> <title> <body>"
+    base="$1"
+    head="$2"
+    title="$3"
+    body="$4"
+    url="$(gh pr create --repo "$REPO" --base "$base" --head "$head" --title "$title" --body "$body")"
+    number="${url##*/}"
+    [[ "$number" =~ ^[0-9]+$ ]] || die "unexpected pr url from gh: $url"
+    jq -n --arg url "$url" --argjson number "$number" '{number: $number, url: $url}'
+    ;;
+
+  label_add)
+    [[ $# -eq 2 ]] || die "usage: github.sh label_add <target> <label>"
+    target="$1"
+    label="$2"
+    # REST issues API works for both issues and PRs.
+    gh api -X POST "repos/$REPO/issues/$target/labels" -f "labels[]=$label" >/dev/null
+    jq -n --argjson target "$target" --arg label "$label" '{ok: true, target: $target, label: $label}'
+    ;;
+
+  comment_add)
+    [[ $# -eq 2 ]] || die "usage: github.sh comment_add <target> <body>"
+    target="$1"
+    body="$2"
+    url="$(gh api -X POST "repos/$REPO/issues/$target/comments" -f "body=$body" --jq '.html_url')"
+    jq -n --argjson target "$target" --arg url "$url" '{ok: true, target: $target, url: $url}'
+    ;;
+
+  comment_list)
+    [[ $# -eq 1 ]] || die "usage: github.sh comment_list <target>"
+    target="$1"
+    gh api --paginate "repos/$REPO/issues/$target/comments?per_page=100" --jq '.[]' \
+      | jq -s '[.[] | {id, author: (.user.login // ""), body, created_at}]'
+    ;;
+
+  ci_status)
+    [[ $# -eq 1 ]] || die "usage: github.sh ci_status <sha>"
+    sha="$1"
+    status_json="$(gh api "repos/$REPO/commits/$sha/status")"
+    checks_json="$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100")"
+    jq -n --argjson st "$status_json" --argjson ch "$checks_json" '
+      ($ch.check_runs // []) as $runs |
+      ($runs | any(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "action_required" or .conclusion == "startup_failure" or .conclusion == "stale")) as $run_fail |
+      ($st.state == "failure" or $st.state == "error") as $st_fail |
+      ($runs | any(.status != "completed")) as $run_pending |
+      (($st.total_count // 0) > 0 and $st.state == "pending") as $st_pending |
+      if ($run_fail or $st_fail) then "fail"
+      elif ($run_pending or $st_pending) then "pending"
+      else "pass"
+      end
+    '
+    ;;
+
+  merge)
+    [[ $# -eq 2 ]] || die "usage: github.sh merge <pr> <expect_head>"
+    pr="$1"
+    expect_head="$2"
+    gh pr merge "$pr" --repo "$REPO" --merge --match-head-commit "$expect_head" >/dev/null
+    jq -n --argjson pr "$pr" --arg head_sha "$expect_head" '{ok: true, pr: $pr, head_sha: $head_sha}'
+    ;;
+
+  *)
+    die "unknown subcommand: $subcmd"
+    ;;
+esac

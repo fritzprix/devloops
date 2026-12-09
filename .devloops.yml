@@ -1,0 +1,12 @@
+# devloops v2 configuration
+
+forge: github          # github | forgejo (forgejo is a stub in phase 1)
+claim: local           # local | git-ref (git-ref is a stub in phase 1)
+mode: high             # high (human merges) | low (gatekeeper merges approved PRs)
+
+test_cmd: "npm test"   # command run by worker and gatekeeper in their worktree
+coverage_cmd: ""       # optional; omit or leave empty to skip coverage check
+coverage_min: 80       # minimum coverage percentage when coverage_cmd is set
+
+stuck_rounds: 10       # consecutive rounds on one finding before adding blocked:human
+claim_ttl_min: 60      # minutes before an unrefreshed claim expires
