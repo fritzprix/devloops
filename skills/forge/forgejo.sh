@@ -3,6 +3,7 @@ set -euo pipefail
 
 # Stub. ci_status must return one JSON string: "pass" | "fail" | "pending" | "none"
 # ("none" = no checks/statuses on the commit; not a pass).
+# body_hash: local helper, not a forge operation (see interface.md).
 # merge: exit 3 = head moved (retry later), exit 1 = other failure. comment_list: author = login.
 
 subcmd="${1:-}"

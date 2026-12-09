@@ -11,7 +11,7 @@ npx skills add <owner>/<repo>
 
 This installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`).
 
-Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
+Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`, `perl` (for `body_hash`).
 
 ## Skills
 

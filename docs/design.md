@@ -20,8 +20,9 @@ forge(github|forgejo) · claim(local|git-ref) · mode(high|low) · test_cmd · c
 
 ## 라벨 / 마커
 - 라벨 2개: `approved`(사람이 issue에 붙임), `blocked:human`(자동 루프 제외)
-- verdict 코멘트 마커 1종: `<!-- devloops:verdict head=<sha> result=approve|changes findings=G1:3,G2:1 -->` (finding id:연속 미해결 횟수)
-  현재 head sha에 대한 가장 최근 verdict가 유효하다. 코멘트 작성자가 `gatekeeper_user`와 같을 때만 verdict로 센다(다른 작성자의 마커는 두 loop 모두 무시한다). (forge 기본 review는 같은 계정의 자기 PR 리뷰를 422로 거부하므로 쓰지 않는다.)
+- verdict 코멘트 마커 1종: `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (finding id:연속 미해결 횟수)
+  `body=<hash>`는 `body_hash` 헬퍼(get_pr 본문의 sha256 앞 12자리, 줄끝 `\n` 정규화·끝 공백 제거)로 구한다.
+  verdict는 현재 head와 현재 body hash가 모두 같을 때만 유효하다. 둘 중 하나라도 다르면 gatekeeper가 다시 리뷰한다. 코멘트 작성자가 `gatekeeper_user`와 같을 때만 verdict로 센다(다른 작성자의 마커는 두 loop 모두 무시한다). (forge 기본 review는 같은 계정의 자기 PR 리뷰를 422로 거부하므로 쓰지 않는다.)
 - PR 본문 필수 섹션: `## Evidence`(읽은 코드 file:line), `## Tests`(test_cmd와 출력)
 - 브랜치 이름 `devloops/issue-<N>`: issue↔PR 1:1, 사람 PR과 구분. 대상 PR = head가 `devloops/issue-*`, base = CWD 브랜치, 열린 non-draft, `blocked:human` 없음.
 
@@ -36,12 +37,12 @@ PR 브랜치 push는 명시적 기대값을 붙인 `--force-with-lease=<branch>:
 ## worker tick (한 tick = 한 단위 작업 후 종료)
 base = CWD의 현재 브랜치. 작업은 `git worktree`에서 한다.
 **"내 PR"은 없다.** 대상 PR이면 어떤 worker든 claim해서 고칠 수 있다.
-1. 유효 verdict가 `changes`인 대상 PR → claim → 고치고 테스트 → push → 요약 코멘트 → release. Evidence/Tests 지적은 `get_pr`로 본문을 받아 고친 뒤 `update_pr`로 올린다. 본문만 고쳐서는 head가 안 바뀌어 재리뷰가 안 되므로 빈 커밋(`--allow-empty`)을 push한다.
+1. 유효 verdict가 `changes`인 대상 PR → claim → 고치고 테스트 → push → 요약 코멘트 → release. Evidence/Tests 지적은 `get_pr`로 본문을 받아 고친 뒤 `update_pr`로 올린다(본문이 바뀌면 body hash가 바뀌어 재리뷰된다).
 2. ci_status가 fail이나 none이거나 mergeable이 false인 대상 PR → claim → 수정(충돌은 rebase) → push → release. none이면 forge용 최소 CI workflow(test_cmd 실행)를 이 PR에 추가한다. (mergeable=null은 미확정, 건너뛴다)
 3. 위가 없으면 `approved`이고 `blocked:human` 아니며 원격 `devloops/issue-N` 브랜치·열린 PR이 없는 issue → claim → worktree → 코드를 읽고 구현 → test_cmd → PR 생성(`Closes #N`, Evidence, Tests) → release. 저장소에 forge용 CI workflow가 없으면 test_cmd를 실행하는 최소 workflow를 같은 PR에 추가한다.
 
 ## gatekeeper tick (1개만 실행, 1단계: PR 리뷰만)
-1. low 모드: 유효 verdict=approve, ci=pass, mergeable인 대상 PR을 merge(pr, expect_head)한다(`merge_method`). 종료코드 3이면 넘어간다. 그 외 실패면 `blocked:human` 라벨과 실패 사유 코멘트를 달고 다른 방법으로 자동 재시도하지 않는다.
+1. low 모드: 유효(현재 head와 body hash 모두 일치) verdict=approve, ci=pass, mergeable인 대상 PR을 merge(pr, expect_head)한다(`merge_method`). 종료코드 3이면 넘어간다. 그 외 실패면 `blocked:human` 라벨과 실패 사유 코멘트를 달고 다른 방법으로 자동 재시도하지 않는다.
 2. 현재 head에 verdict가 없는 대상 PR 하나:
    - Evidence의 file:line을 실제로 열어 확인하고, Tests 섹션이 있는지 본다. 없으면 `changes`.
    - ci_status(head)가 none이면 finding: CI 체크 없음.

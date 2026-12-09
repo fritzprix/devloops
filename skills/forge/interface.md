@@ -58,6 +58,15 @@ Output:
 }
 ```
 
+### `body_hash <get_pr-json-file|->`
+Helper, not a forge operation (local only, no network). Computes the body hash for the verdict marker: save the output of `get_pr <pr>` to a file (or pipe it with `-`) and call it.
+Definition: SHA-256 of the PR `body`, with `\r\n` and `\r` replaced by `\n` and all trailing whitespace removed, taking the first 12 hex characters. Worker and gatekeeper always use this helper, never their own hashing.
+
+Output:
+```json
+"3f9c1a7b2e4d"
+```
+
 ### `create_pr <base> <head> <title> <body>`
 Creates a PR from `<head>` into `<base>`.
 

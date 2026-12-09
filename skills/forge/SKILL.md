@@ -35,6 +35,7 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `get_pr <pr>`
 - `create_pr <base> <head> <title> <body>`
 - `update_pr <pr> <body-file>`
+- `body_hash <get_pr-json-file|->` (local helper, no network)
 - `label_add <target> <label>`
 - `comment_add <target> <body>`
 - `comment_list <target>`

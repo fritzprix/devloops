@@ -12,20 +12,20 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
 - Read `.devloops.yml`: `forge` (default `github`), `mode` (`high`|`low`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `stuck_rounds` (default `10`), `merge_method` (default `merge`), `gatekeeper_user` (empty = the forge account you run as; GitHub: `gh api user --jq .login`).
 - `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
 - **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
-- **Valid verdict**: most recent comment, written by `gatekeeper_user` (check `author` in `comment_list`), whose first line is a `<!-- devloops:verdict ... -->` marker with `head=<sha>` equal to the PR's current `head_sha`. A marker that is quoted, indented, inside a code fence or written by another author is ignored. Always put the marker on the first line of your own verdict comments.
+- **Valid verdict**: most recent comment, written by `gatekeeper_user` (check `author` in `comment_list`), whose first line is a `<!-- devloops:verdict ... -->` marker with `head=<sha>` equal to the PR's current `head_sha` and `body=<hash>` equal to the current body hash (`body_hash` on the `get_pr` output). If either differs, there is no valid verdict, so review again. A marker that is quoted, indented, inside a code fence or written by another author is ignored. Always put the marker on the first line of your own verdict comments.
 - Run `git fetch origin` before any diff or worktree operation.
 
 ## Tick
 
 1. **Merge (`low` mode only)**:
-   - Take the oldest target PR with valid verdict `result=approve`, `ci_status(head_sha)` = `pass`, and `mergeable: true`, and call `merge <pr> <head_sha>` (the script applies `merge_method`). Merge at most one PR per tick: the base branch moved, so other PRs need a fresh `mergeable` and CI result on the next tick.
+   - Take the oldest target PR with valid (current head and current body hash) verdict `result=approve`, `ci_status(head_sha)` = `pass`, and `mergeable: true`, and call `merge <pr> <head_sha>` (the script applies `merge_method`). Merge at most one PR per tick: the base branch moved, so other PRs need a fresh `mergeable` and CI result on the next tick.
    - Exit status `3` means the head moved: do nothing, the next tick handles it.
    - Any other failure (exit `1`): `comment_add <pr>` with the failure reason (stderr; the comment must not start with a verdict marker), then `label_add <pr> blocked:human`. Do not retry with another merge method.
    - In `high` mode, humans merge; skip this step.
 
-2. **Review one target PR without a verdict for its current `head_sha`**:
+2. **Review one target PR without a valid verdict (current `head_sha` and current body hash)**:
    - Read `get_pr <pr>` (body) and `comment_list <pr>`; find the most recent previous verdict comment (may be for an older `head_sha`).
-   - Read `head_sha` once. Create a detached temporary worktree at exactly that sha (`git worktree add --detach <dir> <head_sha>`, remove it when done), and put this same `head_sha` in the verdict marker. Never review one commit and stamp another.
+   - Read `head_sha` once. Create a detached temporary worktree at exactly that sha (`git worktree add --detach <dir> <head_sha>`, remove it when done), and put this same `head_sha`, and the body hash of the `get_pr` output, in the verdict marker. Never review one commit and stamp another.
    - **Evidence & Tests**: open and verify every `file:line` in `## Evidence`, and check that `## Tests` is present. Missing or inaccurate Evidence/Tests is a finding.
    - **CI exists**: read `ci_status(head_sha)`. If it is `none`, add a finding that the PR has no CI checks (tests must run in CI).
    - **Run checks**: run `test_cmd` in your worktree. If `coverage_cmd` is set, run it and check against `coverage_min`. Test failure or coverage below `coverage_min` is a finding.
@@ -38,7 +38,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - Drop resolved findings.
    - Assign new IDs (`G1`, `G2`, ...; never reuse an id from any earlier verdict on this PR, take the highest id seen + 1) with count `1` to new findings (including missing Evidence/Tests, missing CI checks, test failure, and coverage failure).
    - Post one comment via `comment_add <pr> <body>` containing:
-     - Marker: `<!-- devloops:verdict head=<sha> result=approve|changes findings=G1:3,G2:1 -->` (`findings=` is empty when `approve`).
+     - Marker: `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (`findings=` is empty when `approve`).
      - One line per finding: `- [G1] path:line — text`.
 
 4. **Stuck check (both `high` and `low` modes)**:

@@ -55,6 +55,18 @@ read_config() {
   printf '%s\n' "$default"
 }
 
+# The one definition of the body hash: sha256 of the PR body as returned by get_pr,
+# with \r\n and \r turned into \n and trailing whitespace removed; first 12 hex chars.
+# The trailing "x" stops command substitution from dropping trailing newlines before tr runs.
+# The one definition of the body hash: sha256 of the PR body as returned by get_pr,
+# with \r\n and \r turned into \n and all trailing whitespace (including blank lines
+# at the end) removed; first 12 hex chars. perl reads and writes the text unchanged.
+body_hash() {
+  local b="$1" h
+  h="$(printf '%s' "$b" | perl -0pe 's/\r\n?/\n/g; s/\s+\z//')"
+  printf '%s' "$h" | sha256sum | cut -c1-12
+}
+
 need_int() {
   [[ "$1" =~ ^[1-9][0-9]*$ ]] || die "not a positive integer: $1"
 }
@@ -111,6 +123,13 @@ case "$subcmd" in
           body,
           labels: [.labels[].name]
         }'
+    ;;
+
+  body_hash)
+    # Prints the hash of the body of get_pr output read from a file (- = stdin).
+    [[ $# -eq 1 ]] || die "usage: github.sh body_hash <get_pr-json-file|->"
+    body="$(jq -j '.body' "$1")" || die "not valid get_pr JSON: $1"
+    jq -n --arg h "$(body_hash "$body")" '$h'
     ;;
 
   create_pr)
