@@ -42,7 +42,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Push (explicit lease), `release pr-<N> <token>`.
 
 3. **New approved issue**:
-   - If steps 1–2 found nothing, run `list_issues approved`.
+   - If steps 1-2 found nothing, run `list_issues approved`.
    - Filter out issues with `blocked:human`, an existing remote branch `devloops/issue-<N>`, or an existing open PR.
    - `claim issue-<N>`. Check again that remote branch `devloops/issue-<N>` and an open PR for it do not exist (another worker may have finished after you listed); if one exists, `release` and stop.
    - Create a detached `git worktree` at `origin/<base>`, then `git switch -c devloops/issue-<N>` in it. If a local branch of that name already exists from a crashed run, delete it first (`git branch -D`; it has no remote and no PR).

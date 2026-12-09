@@ -56,15 +56,24 @@ read_config() {
 }
 
 # The one definition of the body hash: sha256 of the PR body as returned by get_pr,
-# with \r\n and \r turned into \n and trailing whitespace removed; first 12 hex chars.
-# The trailing "x" stops command substitution from dropping trailing newlines before tr runs.
-# The one definition of the body hash: sha256 of the PR body as returned by get_pr,
-# with \r\n and \r turned into \n and all trailing whitespace (including blank lines
-# at the end) removed; first 12 hex chars. perl reads and writes the text unchanged.
+# with \r\n and lone \r turned into \n and all trailing whitespace (including blank
+# lines at the end) removed; first 12 hex chars. The trailing "x" keeps the trailing
+# newlines out of command substitution.
 body_hash() {
   local b="$1" h
-  h="$(printf '%s' "$b" | perl -0pe 's/\r\n?/\n/g; s/\s+\z//')"
-  printf '%s' "$h" | sha256sum | cut -c1-12
+  # mawk ignores \r in sed regexes, so awk does the line-ending normalization.
+  h="$(printf '%sx' "$b" \
+        | awk 'BEGIN { RS = "^$" } { gsub(/\r\n?/, "\n"); sub(/x$/, ""); sub(/[[:space:]]+$/, ""); printf "%sx", $0 }')"
+  h="${h%x}"
+  printf '%s' "$h" | sha256_hex | cut -c1-12
+}
+
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | cut -d' ' -f1
+  else
+    shasum -a 256 | cut -d' ' -f1
+  fi
 }
 
 need_int() {

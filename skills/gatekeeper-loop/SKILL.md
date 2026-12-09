@@ -39,7 +39,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - Assign new IDs (`G1`, `G2`, ...; never reuse an id from any earlier verdict on this PR, take the highest id seen + 1) with count `1` to new findings (including missing Evidence/Tests, missing CI checks, test failure, and coverage failure).
    - Post one comment via `comment_add <pr> <body>` containing:
      - Marker: `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (`findings=` is empty when `approve`).
-     - One line per finding: `- [G1] path:line — text`.
+     - One line per finding: `- [G1] path:line - text`.
 
 4. **Stuck check (both `high` and `low` modes)**:
    - If any finding's count is `>= stuck_rounds`, call `label_add <pr> blocked:human`.
