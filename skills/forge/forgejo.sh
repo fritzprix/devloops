@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Stub. ci_status must return one JSON string: "pass" | "fail" | "pending" | "none"
+# ("none" = no checks/statuses on the commit; not a pass).
+
 subcmd="${1:-}"
 
 case "$subcmd" in

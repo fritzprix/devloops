@@ -98,7 +98,7 @@ Output:
 ```
 
 ### `ci_status <sha>`
-Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, or `"pending"`.
+Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, `"pending"`, or `"none"`. `"none"` means the commit has no checks and no statuses (CI does not exist); it is not a pass.
 
 Output:
 ```json

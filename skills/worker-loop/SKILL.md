@@ -32,9 +32,10 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Push with `--force-with-lease`, add a summary comment (`comment_add`), `release pr-<N> <token>`.
 
 2. **PR with failing CI or merge conflict**:
-   - Find a target PR where `ci_status(head_sha)` is `fail` or `get_pr` has `mergeable: false` (skip `mergeable: null`).
+   - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `get_pr` has `mergeable: false` (skip `mergeable: null`).
    - `claim pr-<N>`. Checkout in a `git worktree`.
    - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`, `refresh pr-<N> <token>`.
+   - **CI must exist**: if `ci_status` is `none`, add a minimal CI workflow for the forge that runs `test_cmd` on this PR.
    - Push with `--force-with-lease`, `release pr-<N> <token>`.
 
 3. **New approved issue**:
@@ -42,6 +43,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Filter out issues with `blocked:human`, an existing remote branch `devloops/issue-<N>`, or an existing open PR.
    - `claim issue-<N>`. Create a `git worktree` and branch `devloops/issue-<N>` from `origin/<base>`.
    - Read relevant code, implement the fix, run `test_cmd`, `refresh issue-<N> <token>`.
+   - **CI must exist**: if the repo has no CI workflow for the forge, add a minimal one that runs `test_cmd`, in this same PR.
    - Push with `--force-with-lease`.
    - `create_pr` into `<base>` with body containing:
      - `Closes #<N>`

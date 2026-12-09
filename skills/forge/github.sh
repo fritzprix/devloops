@@ -125,7 +125,9 @@ case "$subcmd" in
       ($st.state == "failure" or $st.state == "error") as $st_fail |
       ($runs | any(.status != "completed")) as $run_pending |
       (($st.total_count // 0) > 0 and $st.state == "pending") as $st_pending |
-      if ($run_fail or $st_fail) then "fail"
+      (($runs | length) + ($st.total_count // 0)) as $total |
+      if $total == 0 then "none"
+      elif ($run_fail or $st_fail) then "fail"
       elif ($run_pending or $st_pending) then "pending"
       else "pass"
       end
