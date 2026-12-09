@@ -17,7 +17,7 @@ removes the label. Reset the worktree afterwards with `worktree.py reset`.
 Usage:
   giveup.py --worker NAME --token TOKEN --issue N --reason TEXT
 
-Exit 0 on success, 2 on a usage or state error, 4 on a lost lease.
+Exit 0 on success, 2 on a usage or state error, 3 on a forge error, 4 on a lost lease.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "loop-shared" / "sc
 
 from devloops_lib import worker_claims, worker_slots, worker_state
 from devloops_lib.config import load_config
+from devloops_lib.forge import ForgeError
 from devloops_lib.markers import BLOCKED_OWNER_LABEL, marker
 from devloops_lib.worker_state import EXIT_LEASE_LOST, LeaseLost, StateFileCorrupt, worker_name
 
@@ -68,6 +69,9 @@ def main(argv: list[str] | None = None, forge=None) -> int:
     except LeaseLost:
         print(f"LEASE LOST: {worker} no longer holds this tick; stop working")
         return EXIT_LEASE_LOST
+    except ForgeError as e:
+        sys.stderr.write(f"giveup error: {e}\n")
+        return 3
     except (StateFileCorrupt, OSError, ValueError, TypeError, KeyError) as e:
         sys.stderr.write(f"giveup error: {e}\n")
         return 2
