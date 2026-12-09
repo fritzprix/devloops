@@ -9,42 +9,45 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 
 ## Setup
 
-- Read `.devloops.yml`: `forge` (default `github`), `test_cmd`.
+- Read `.devloops.yml`: `forge` (default `github`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`.
 - Use the `forge` skill script (`github.sh` or `forgejo.sh`) for all forge operations.
 - Use `claim.sh` in this skill's directory for locking (`claim`, `refresh`, `release`).
 - `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
-- Do all code edits in a temporary `git worktree`; remove it when done.
+- Run `git fetch origin` before any worktree or branch operation, so `origin/*` refs are current.
+- Do all code edits in a temporary detached `git worktree` (`git worktree add --detach <dir> <start>`); remove it when done. Detached worktrees do not collide with a branch that another worktree has checked out.
 
 ## Rules
 
 - **No own PR**: any worker may claim and fix any target PR.
 - **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
-- **Valid verdict**: most recent comment matching `<!-- devloops:verdict head=<sha> result=approve|changes findings=... -->` where `<sha>` equals the PR's current `head_sha`.
+- **Valid verdict**: most recent comment whose first line matches `<!-- devloops:verdict head=<sha> result=approve|changes findings=... -->` where `<sha>` equals the PR's current `head_sha`.
 - **Claim lifecycle**: `claim <target>` returns `ok <token>` or `busy` (skip if `busy`). Call `refresh <target> <token>` at each step. If `refresh` returns `lost`, stop immediately and do not push. Call `release <target> <token>` when finished.
-- Always push PR branches with `git push --force-with-lease origin <branch>`.
+- Always push PR branches with an explicit lease: `git push --force-with-lease=<branch>:<sha-you-started-from> origin HEAD:refs/heads/<branch>` (for a new branch use `--force-with-lease=<branch>:`). A bare `--force-with-lease` is not safe here, because another local worker's `git fetch` moves the shared `origin/<branch>` ref.
+- **Valid verdict marker**: the marker must be the first line of the comment. A marker that is quoted, indented or inside a code fence is ignored.
 
 ## Tick (stop after completing one item)
 
 1. **PR with valid verdict `changes`**:
    - Find a target PR whose valid verdict has `result=changes`.
    - `claim pr-<N>`. Checkout its branch in a `git worktree`.
-   - Fix all findings, run `test_cmd`, `refresh pr-<N> <token>`.
-   - Push with `--force-with-lease`, add a summary comment (`comment_add`), `release pr-<N> <token>`.
+   - Fix all findings, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set), `refresh pr-<N> <token>`.
+   - Push (explicit lease), add a summary comment (`comment_add`), `release pr-<N> <token>`.
 
 2. **PR with failing CI or merge conflict**:
    - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `get_pr` has `mergeable: false` (skip `mergeable: null`).
    - `claim pr-<N>`. Checkout in a `git worktree`.
    - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`, `refresh pr-<N> <token>`.
    - **CI must exist**: if `ci_status` is `none`, add a minimal CI workflow for the forge that runs `test_cmd` on this PR.
-   - Push with `--force-with-lease`, `release pr-<N> <token>`.
+   - Push (explicit lease), `release pr-<N> <token>`.
 
 3. **New approved issue**:
    - If steps 1–2 found nothing, run `list_issues approved`.
    - Filter out issues with `blocked:human`, an existing remote branch `devloops/issue-<N>`, or an existing open PR.
-   - `claim issue-<N>`. Create a `git worktree` and branch `devloops/issue-<N>` from `origin/<base>`.
-   - Read relevant code, implement the fix, run `test_cmd`, `refresh issue-<N> <token>`.
+   - `claim issue-<N>`. Check again that remote branch `devloops/issue-<N>` and an open PR for it do not exist (another worker may have finished after you listed); if one exists, `release` and stop.
+   - Create a detached `git worktree` at `origin/<base>`, then `git switch -c devloops/issue-<N>` in it. If a local branch of that name already exists from a crashed run, delete it first (`git branch -D`; it has no remote and no PR).
+   - Read relevant code, implement the fix, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set), `refresh issue-<N> <token>`.
    - **CI must exist**: if the repo has no CI workflow for the forge, add a minimal one that runs `test_cmd`, in this same PR.
-   - Push with `--force-with-lease`.
+   - Push (explicit lease, new branch).
    - `create_pr` into `<base>` with body containing:
      - `Closes #<N>`
      - `## Evidence` (`file:line` references you read)

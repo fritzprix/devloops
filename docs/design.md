@@ -31,7 +31,7 @@ forge(github|forgejo) · claim(local|git-ref) · mode(high|low) · test_cmd · c
 - **git-ref** (여러 머신, 이후 추가): 원격 ref `refs/devloops/claims/<target>`를 새 커밋으로 non-force push하면 한 명만 성공한다. release = 내 커밋 sha를 기대값으로 `--force-with-lease=<ref>:<my-sha>`를 붙여 `push :ref`. token = 내 claim 커밋 sha. refresh = 새 빈 커밋을 `--force-with-lease=<ref>:<my-sha>`로 push하고, 성공하면 token을 새 sha로 바꾼다. 만료 = ref의 커밋 시각이 claim_ttl_min보다 오래됨. 만료 ref 탈취는 `--force-with-lease=<ref>:<old-sha>`로 한다.
 스킬은 인터페이스만 부른다. 두 구현은 git common dir / git 원격만 쓰고 forge API나 코멘트를 쓰지 않는다.
 worker는 매 단계 refresh한다. 끝나면 release한다. 크래시하면 만료로 풀린다.
-PR 브랜치 push는 `--force-with-lease`를 쓴다(claim이 만료돼 두 worker가 겹쳐도 먼저 push한 쪽만 반영).
+PR 브랜치 push는 명시적 기대값을 붙인 `--force-with-lease=<branch>:<시작 sha>`를 쓴다(claim이 만료돼 두 worker가 겹쳐도 먼저 push한 쪽만 반영. 같은 PC의 worker들이 `origin/<branch>` 추적 ref를 공유하므로 기대값 없는 lease는 안전하지 않다).
 
 ## worker tick (한 tick = 한 단위 작업 후 종료)
 base = CWD의 현재 브랜치. 작업은 `git worktree`에서 한다.

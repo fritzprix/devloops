@@ -13,7 +13,9 @@ require_cmd() {
 resolve_repo() {
   local url
   url="$(git remote get-url origin 2>/dev/null)" || die "no git remote 'origin' in current directory"
+  url="${url%/}"
   url="${url%.git}"
+  url="${url%/}"
   if [[ "$url" =~ ^https?://[^/]+/(.+/.+)$ ]]; then
     printf '%s\n' "${BASH_REMATCH[1]}"
   elif [[ "$url" =~ ^ssh://[^/]+/(.+/.+)$ ]]; then
@@ -23,6 +25,10 @@ resolve_repo() {
   else
     die "unsupported git remote URL: $url"
   fi
+}
+
+need_int() {
+  [[ "$1" =~ ^[1-9][0-9]*$ ]] || die "not a positive integer: $1"
 }
 
 require_cmd git
@@ -41,7 +47,7 @@ case "$subcmd" in
     label="$1"
     gh issue list --repo "$REPO" --state open --label "$label" --limit 100 \
       --json number,title,body,labels \
-      | jq '[.[] | {number, title, body, labels: [.labels[].name]}]'
+      | jq 'sort_by(.number) | [.[] | {number, title, body, labels: [.labels[].name]}]'
     ;;
 
   list_prs)
@@ -63,6 +69,7 @@ case "$subcmd" in
   get_pr)
     [[ $# -eq 1 ]] || die "usage: github.sh get_pr <pr>"
     pr="$1"
+    need_int "$pr"
     gh pr view "$pr" --repo "$REPO" \
       --json number,title,headRefName,headRefOid,baseRefName,isDraft,mergeable,body,labels \
       | jq '{
@@ -93,6 +100,7 @@ case "$subcmd" in
   label_add)
     [[ $# -eq 2 ]] || die "usage: github.sh label_add <target> <label>"
     target="$1"
+    need_int "$target"
     label="$2"
     # REST issues API works for both issues and PRs.
     gh api -X POST "repos/$REPO/issues/$target/labels" -f "labels[]=$label" >/dev/null
@@ -102,6 +110,7 @@ case "$subcmd" in
   comment_add)
     [[ $# -eq 2 ]] || die "usage: github.sh comment_add <target> <body>"
     target="$1"
+    need_int "$target"
     body="$2"
     url="$(gh api -X POST "repos/$REPO/issues/$target/comments" -f "body=$body" --jq '.html_url')"
     jq -n --argjson target "$target" --arg url "$url" '{ok: true, target: $target, url: $url}'
@@ -110,6 +119,7 @@ case "$subcmd" in
   comment_list)
     [[ $# -eq 1 ]] || die "usage: github.sh comment_list <target>"
     target="$1"
+    need_int "$target"
     gh api --paginate "repos/$REPO/issues/$target/comments?per_page=100" --jq '.[]' \
       | jq -s '[.[] | {id, author: (.user.login // ""), body, created_at}]'
     ;;
@@ -119,7 +129,7 @@ case "$subcmd" in
     sha="$1"
     status_json="$(gh api "repos/$REPO/commits/$sha/status")"
     checks_json="$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100")"
-    jq -n --argjson st "$status_json" --argjson ch "$checks_json" '
+    result="$(jq -n --argjson st "$status_json" --argjson ch "$checks_json" '
       ($ch.check_runs // []) as $runs |
       ($runs | any(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "action_required" or .conclusion == "startup_failure" or .conclusion == "stale")) as $run_fail |
       ($st.state == "failure" or $st.state == "error") as $st_fail |
@@ -131,12 +141,20 @@ case "$subcmd" in
       elif ($run_pending or $st_pending) then "pending"
       else "pass"
       end
-    '
+    ')"
+    # GitHub creates check runs a few seconds after a push. If the commit has
+    # no checks yet but its tree has workflow files, CI exists and is not started.
+    if [[ "$result" == '"none"' ]] \
+       && gh api "repos/$REPO/contents/.github/workflows?ref=$sha" --jq '[.[] | select(.name | test("\\.ya?ml$"))] | length' 2>/dev/null | grep -qv '^0$'; then
+      result='"pending"'
+    fi
+    printf '%s\n' "$result"
     ;;
 
   merge)
     [[ $# -eq 2 ]] || die "usage: github.sh merge <pr> <expect_head>"
     pr="$1"
+    need_int "$pr"
     expect_head="$2"
     gh pr merge "$pr" --repo "$REPO" --merge --match-head-commit "$expect_head" >/dev/null
     jq -n --argjson pr "$pr" --arg head_sha "$expect_head" '{ok: true, pr: $pr, head_sha: $head_sha}'

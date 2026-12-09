@@ -40,6 +40,10 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `ci_status <sha>`
 - `merge <pr> <expect_head>`
 
+## Prerequisites
+
+- `gh` is logged in with the `workflow` scope (`gh auth refresh -s workflow`). Without it, a push that adds `.github/workflows/*.yml` is rejected.
+
 ## Rules
 
 - Comments are append-only (never delete or edit comments).

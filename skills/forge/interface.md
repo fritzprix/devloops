@@ -12,7 +12,7 @@ Every forge script (`github.sh`, `forgejo.sh`) implements the same 9 subcommands
 ## Subcommands
 
 ### `list_issues <label>`
-Lists open issues carrying `<label>`.
+Lists open issues carrying `<label>`, oldest first (ascending `number`).
 
 Output:
 ```json
@@ -89,7 +89,7 @@ Output:
 ```json
 [
   {
-    "id": "IC_...",
+    "id": 123456789,
     "author": "octocat",
     "body": "...",
     "created_at": "2026-01-01T00:00:00Z"
@@ -98,7 +98,7 @@ Output:
 ```
 
 ### `ci_status <sha>`
-Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, `"pending"`, or `"none"`. `"none"` means the commit has no checks and no statuses (CI does not exist); it is not a pass.
+Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, `"pending"`, or `"none"`. `"none"` means the commit has no checks and no statuses and its tree has no workflow files (CI does not exist); it is not a pass. If workflow files exist but no check run exists yet (GitHub creates them a few seconds after a push), the result is `"pending"`.
 
 Output:
 ```json

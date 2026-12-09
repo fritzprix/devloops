@@ -22,8 +22,8 @@ read_config() {
       $0 ~ "^[[:space:]]*" k "[[:space:]]*:" {
         sub("^[[:space:]]*" k "[[:space:]]*:[[:space:]]*", "")
         sub("[[:space:]]+#.*$", "")
+        gsub(/^[[:space:]]+|[[:space:]]+$|\r/, "")
         gsub(/^["'\'']|["'\'']$/, "")
-        gsub(/^[[:space:]]+|[[:space:]]+$/, "")
         print
         exit
       }
@@ -53,7 +53,7 @@ is_expired() {
 
 validate_target() {
   local t="$1"
-  [[ -n "$t" && "$t" != *"/"* && "$t" != *".."* ]] || die "invalid target: $t"
+  [[ "$t" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$t" != *".."* ]] || die "invalid target: $t"
 }
 
 subcmd="${1:-}"
@@ -80,6 +80,8 @@ else
   ttl_sec=$(( ttl_min * 60 ))
 fi
 
+[[ "$ttl_sec" =~ ^[0-9]+$ && "$ttl_sec" -gt 0 ]] || die "claim TTL must be a positive integer (got: $ttl_sec)"
+
 git_common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || die "not inside a git repository"
 git_common_dir="$(cd "$git_common_dir" && pwd)"
 claims_root="${git_common_dir}/devloops/claims"
@@ -100,15 +102,24 @@ case "$subcmd" in
     fi
 
     if is_expired "$lockdir" "$ttl_sec"; then
-      stale="${claims_root}/.${target}.expired.$$.${RANDOM}"
-      if mv "$lockdir" "$stale" 2>/dev/null; then
-        rm -rf "$stale"
-      fi
-      if mkdir "$lockdir" 2>/dev/null; then
-        token="$(gen_token)"
-        printf '%s\n' "$token" > "${lockdir}/token"
-        printf 'ok %s\n' "$token"
-        exit 0
+      # One reaper at a time. Re-check expiry while holding the guard, so a
+      # lock that another worker just took over is never removed.
+      guard="${claims_root}/.${target}.reap"
+      if is_expired "$guard" 60; then rm -rf "$guard"; fi   # guard left by a crashed reaper
+      if mkdir "$guard" 2>/dev/null; then
+        trap 'rmdir "$guard" 2>/dev/null || true' EXIT
+        if is_expired "$lockdir" "$ttl_sec"; then
+          stale="${claims_root}/.${target}.expired.$$.${RANDOM}"
+          if mv "$lockdir" "$stale" 2>/dev/null; then
+            rm -rf "$stale"
+          fi
+        fi
+        if mkdir "$lockdir" 2>/dev/null; then
+          token="$(gen_token)"
+          printf '%s\n' "$token" > "${lockdir}/token"
+          printf 'ok %s\n' "$token"
+          exit 0
+        fi
       fi
     fi
 
@@ -125,7 +136,7 @@ case "$subcmd" in
     if [[ -d "$lockdir" && -f "${lockdir}/token" ]]; then
       current="$(cat "${lockdir}/token" 2>/dev/null || true)"
       if [[ "$current" == "$token" ]]; then
-        touch "$lockdir"
+        touch -c "$lockdir"
         printf 'ok\n'
         exit 0
       fi
