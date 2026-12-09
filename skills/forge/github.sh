@@ -76,19 +76,6 @@ sha256_hex() {
   fi
 }
 
-# True when a workflow file in the tree of <sha> has a pull_request or
-# pull_request_target trigger. Simple text match on the file content.
-has_pr_workflow() {
-  local sha="$1" path
-  for path in $(gh api "repos/$REPO/contents/.github/workflows?ref=$sha" --jq '.[] | select(.name | test("\\.ya?ml$")) | .path' 2>/dev/null); do
-    if gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/$path?ref=$sha" 2>/dev/null \
-         | grep -Eq '(^|[^[:alnum:]_])pull_request(_target)?([^[:alnum:]_]|$)'; then
-      return 0
-    fi
-  done
-  return 1
-}
-
 need_int() {
   [[ "$1" =~ ^[1-9][0-9]*$ ]] || die "not a positive integer: $1"
 }
@@ -227,12 +214,8 @@ case "$subcmd" in
       else "pass"
       end
     ')"
-    # GitHub creates check runs a few seconds after a push. If the commit has no
-    # checks yet but a workflow in its tree runs on pull requests, CI exists and is
-    # not started yet. Workflows that never run on pull requests do not count.
-    if [[ "$result" == '"none"' ]] && has_pr_workflow "$sha"; then
-      result='"pending"'
-    fi
+    # Raw facts only: "none" = no checks and no statuses at all. Whether CI should run on
+    # pull requests is decided by the gatekeeper and the worker from the workflow files.
     printf '%s\n' "$result"
     ;;
 

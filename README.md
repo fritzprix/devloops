@@ -42,3 +42,4 @@ Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
 ## Notes
 
 - `Closes #N` closes the issue only when the PR merges into the repository's default branch. If the base branch is not the default branch, a human must close the issue after the merge. The worker skips an issue that already has a merged `devloops/issue-<N>` PR.
+- To stop work on an issue, remove the `approved` label from it.

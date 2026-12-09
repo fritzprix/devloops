@@ -117,7 +117,7 @@ Output:
 ```
 
 ### `ci_status <sha>`
-Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, `"pending"`, or `"none"`. `"none"` means the commit has no checks and no statuses, and no workflow file in its tree has a `pull_request` or `pull_request_target` trigger (CI does not run on pull requests); it is not a pass. If such a workflow exists but no check run exists yet (GitHub creates them a few seconds after a push), the result is `"pending"`.
+Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, `"pending"`, or `"none"`. `"none"` means the commit has no checks and no statuses at all; it is not a pass. `ci_status` reports raw facts only and does not look at workflow files. `"pending"` means checks or statuses exist and some are still running.
 
 Output:
 ```json

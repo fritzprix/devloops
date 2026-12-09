@@ -31,7 +31,7 @@ Run from the target repository's working directory. The repo is derived from `gi
 
 See `interface.md` in this directory for exact arguments and JSON outputs:
 - `list_issues <label>`
-- `list_prs <base>`
+- `list_prs <base> [open|merged|closed|all]`
 - `get_pr <pr>`
 - `create_pr <base> <head> <title> <body>`
 - `update_pr <pr> <body-file>`
