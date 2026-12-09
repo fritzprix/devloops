@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 9 subcommands.
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 10 subcommands.
 
 ## Conventions
 
@@ -66,6 +66,14 @@ Output:
 {"number": 12, "url": "https://github.com/owner/repo/pull/12"}
 ```
 
+### `update_pr <pr> <body-file>`
+Replaces the body of PR `<pr>` with the contents of the file `<body-file>` (a path; no shell quoting limits). Only the body changes; the head commit does not.
+
+Output:
+```json
+{"ok": true, "pr": 12}
+```
+
 ### `label_add <target> <label>`
 Adds `<label>` to issue or PR number `<target>`.
 
@@ -83,7 +91,7 @@ Output:
 ```
 
 ### `comment_list <target>`
-Lists comments on issue or PR number `<target>` in chronological order.
+Lists comments on issue or PR number `<target>` in chronological order. `author` is the account login of the commenter (never empty for a normal account). Callers use it to accept verdict markers only from `gatekeeper_user`.
 
 Output:
 ```json
@@ -106,9 +114,14 @@ Output:
 ```
 
 ### `merge <pr> <expect_head>`
-Merges PR `<pr>` only if its current head SHA matches `<expect_head>`. Fails with non-zero exit if the head SHA has moved.
+Merges PR `<pr>` only if its current head SHA equals `<expect_head>`. The method is `merge_method` from `.devloops.yml` (`merge` | `squash` | `rebase`, default `merge`). There is no fallback to another method.
 
-Output:
+Exit status:
+- `0`: merged.
+- `3`: the head SHA moved (stale `<expect_head>`). Nothing was merged. This is not an error; try again on a later tick.
+- `1`: any other failure (for example the method is not allowed in the repository, a protected branch, or a conflict). The reason is on stderr.
+
+Output (exit `0`):
 ```json
-{"ok": true, "pr": 12, "head_sha": "abc123..."}
+{"ok": true, "pr": 12, "head_sha": "abc123...", "method": "merge"}
 ```

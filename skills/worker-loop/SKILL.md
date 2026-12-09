@@ -9,7 +9,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 
 ## Setup
 
-- Read `.devloops.yml`: `forge` (default `github`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`.
+- Read `.devloops.yml`: `forge` (default `github`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `gatekeeper_user` (empty = the forge account you run as; GitHub: `gh api user --jq .login`).
 - Use the `forge` skill script (`github.sh` or `forgejo.sh`) for all forge operations.
 - Use `claim.sh` in this skill's directory for locking (`claim`, `refresh`, `release`).
 - `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
@@ -20,10 +20,10 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 
 - **No own PR**: any worker may claim and fix any target PR.
 - **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
-- **Valid verdict**: most recent comment whose first line matches `<!-- devloops:verdict head=<sha> result=approve|changes findings=... -->` where `<sha>` equals the PR's current `head_sha`.
+- **Valid verdict**: most recent comment, written by `gatekeeper_user` (check `author` in `comment_list`), whose first line matches `<!-- devloops:verdict head=<sha> result=approve|changes findings=... -->` where `<sha>` equals the PR's current `head_sha`.
 - **Claim lifecycle**: `claim <target>` returns `ok <token>` or `busy` (skip if `busy`). Call `refresh <target> <token>` at each step. If `refresh` returns `lost`, stop immediately and do not push. Call `release <target> <token>` when finished.
 - Always push PR branches with an explicit lease: `git push --force-with-lease=<branch>:<sha-you-started-from> origin HEAD:refs/heads/<branch>` (for a new branch use `--force-with-lease=<branch>:`). A bare `--force-with-lease` is not safe here, because another local worker's `git fetch` moves the shared `origin/<branch>` ref.
-- **Valid verdict marker**: the marker must be the first line of the comment. A marker that is quoted, indented or inside a code fence is ignored.
+- **Valid verdict marker**: the marker must be the first line of the comment. A marker that is quoted, indented, inside a code fence or written by another author is ignored.
 
 ## Tick (stop after completing one item)
 
@@ -31,6 +31,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Find a target PR whose valid verdict has `result=changes`.
    - `claim pr-<N>`. Checkout its branch in a `git worktree`.
    - Fix all findings, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set), `refresh pr-<N> <token>`.
+   - For an Evidence or Tests finding: take the body from `get_pr`, fix the section, write it to a temp file, and call `update_pr <pr> <body-file>`. A body edit does not change the head, so also push an empty commit (`git commit --allow-empty -m "Update PR body"`); the new head makes the gatekeeper review again.
    - Push (explicit lease), add a summary comment (`comment_add`), `release pr-<N> <token>`.
 
 2. **PR with failing CI or merge conflict**:

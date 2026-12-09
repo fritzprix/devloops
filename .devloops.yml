@@ -10,3 +10,6 @@ coverage_min: 80       # minimum coverage percentage when coverage_cmd is set
 
 stuck_rounds: 10       # consecutive rounds on one finding before adding blocked:human
 claim_ttl_min: 60      # minutes before an unrefreshed claim expires
+
+gatekeeper_user: ""    # login whose verdict comments count; empty = the forge account the loops run as
+merge_method: merge    # merge | squash | rebase (low mode merge; no automatic fallback)

@@ -1,6 +1,6 @@
 ---
 name: forge
-description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 9 JSON subcommands.
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 10 JSON subcommands.
 ---
 
 # forge
@@ -34,11 +34,12 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `list_prs <base>`
 - `get_pr <pr>`
 - `create_pr <base> <head> <title> <body>`
+- `update_pr <pr> <body-file>`
 - `label_add <target> <label>`
 - `comment_add <target> <body>`
 - `comment_list <target>`
 - `ci_status <sha>`
-- `merge <pr> <expect_head>`
+- `merge <pr> <expect_head>` (exit 3 = head moved, exit 1 = other failure; method from `merge_method`)
 
 ## Prerequisites
 

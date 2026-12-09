@@ -3,11 +3,12 @@ set -euo pipefail
 
 # Stub. ci_status must return one JSON string: "pass" | "fail" | "pending" | "none"
 # ("none" = no checks/statuses on the commit; not a pass).
+# merge: exit 3 = head moved (retry later), exit 1 = other failure. comment_list: author = login.
 
 subcmd="${1:-}"
 
 case "$subcmd" in
-  list_issues|list_prs|get_pr|create_pr|label_add|comment_add|comment_list|ci_status|merge)
+  list_issues|list_prs|get_pr|create_pr|update_pr|label_add|comment_add|comment_list|ci_status|merge)
     printf 'forge/forgejo: %s is not implemented (phase 1 stub)\n' "$subcmd" >&2
     exit 1
     ;;

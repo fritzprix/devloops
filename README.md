@@ -15,7 +15,7 @@ Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
 
 ## Skills
 
-- `skills/forge`: Shared forge adapter with 9 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/forge`: Shared forge adapter with 10 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
 - `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 
@@ -31,6 +31,8 @@ Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
 | `coverage_min` | `80` | Minimum coverage percentage when `coverage_cmd` is set |
 | `stuck_rounds` | `10` | Consecutive rounds on a finding before `blocked:human` |
 | `claim_ttl_min` | `60` | Claim lock TTL in minutes |
+| `gatekeeper_user` | *(empty)* | Login whose verdict comments count. Empty = the forge account the loops run as (GitHub: `gh api user --jq .login`) |
+| `merge_method` | `merge` | `merge`, `squash` or `rebase`. No automatic fallback; a failed merge labels the PR `blocked:human` |
 
 ## Labels
 

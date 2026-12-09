@@ -27,6 +27,34 @@ resolve_repo() {
   fi
 }
 
+read_config() {
+  local key="$1" default="$2" cfg="" top val
+  if [[ -f ".devloops.yml" ]]; then
+    cfg=".devloops.yml"
+  else
+    top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    [[ -n "$top" && -f "$top/.devloops.yml" ]] && cfg="$top/.devloops.yml"
+  fi
+  if [[ -n "$cfg" ]]; then
+    val="$(awk -v k="$key" '
+      /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+      $0 ~ "^[[:space:]]*" k "[[:space:]]*:" {
+        sub("^[[:space:]]*" k "[[:space:]]*:[[:space:]]*", "")
+        sub("[[:space:]]+#.*$", "")
+        gsub(/^[[:space:]]+|[[:space:]]+$|\r/, "")
+        gsub(/^["'\'']|["'\'']$/, "")
+        print
+        exit
+      }
+    ' "$cfg")"
+    if [[ -n "$val" ]]; then
+      printf '%s\n' "$val"
+      return
+    fi
+  fi
+  printf '%s\n' "$default"
+}
+
 need_int() {
   [[ "$1" =~ ^[1-9][0-9]*$ ]] || die "not a positive integer: $1"
 }
@@ -97,6 +125,16 @@ case "$subcmd" in
     jq -n --arg url "$url" --argjson number "$number" '{number: $number, url: $url}'
     ;;
 
+  update_pr)
+    [[ $# -eq 2 ]] || die "usage: github.sh update_pr <pr> <body-file>"
+    pr="$1"
+    need_int "$pr"
+    body_file="$2"
+    [[ -f "$body_file" && -r "$body_file" ]] || die "body file not readable: $body_file"
+    gh pr edit "$pr" --repo "$REPO" --body-file "$body_file" >/dev/null
+    jq -n --argjson pr "$pr" '{ok: true, pr: $pr}'
+    ;;
+
   label_add)
     [[ $# -eq 2 ]] || die "usage: github.sh label_add <target> <label>"
     target="$1"
@@ -156,8 +194,26 @@ case "$subcmd" in
     pr="$1"
     need_int "$pr"
     expect_head="$2"
-    gh pr merge "$pr" --repo "$REPO" --merge --match-head-commit "$expect_head" >/dev/null
-    jq -n --argjson pr "$pr" --arg head_sha "$expect_head" '{ok: true, pr: $pr, head_sha: $head_sha}'
+    method="$(read_config merge_method merge)"
+    case "$method" in
+      merge|squash|rebase) ;;
+      *) die "invalid merge_method: $method (merge|squash|rebase)" ;;
+    esac
+    # Exit 3 = head moved (not an error: try again on a later tick). Exit 1 = any other failure.
+    current="$(gh pr view "$pr" --repo "$REPO" --json headRefOid --jq .headRefOid)"
+    if [[ "$current" != "$expect_head" ]]; then
+      printf 'forge/github: head moved: expected %s, now %s\n' "$expect_head" "$current" >&2
+      exit 3
+    fi
+    if ! err="$(gh pr merge "$pr" --repo "$REPO" "--$method" --match-head-commit "$expect_head" 2>&1 >/dev/null)"; then
+      current="$(gh pr view "$pr" --repo "$REPO" --json headRefOid --jq .headRefOid 2>/dev/null || true)"
+      if [[ -n "$current" && "$current" != "$expect_head" ]]; then
+        printf 'forge/github: head moved: expected %s, now %s\n' "$expect_head" "$current" >&2
+        exit 3
+      fi
+      die "merge failed: $err"
+    fi
+    jq -n --argjson pr "$pr" --arg head_sha "$expect_head" --arg method "$method" '{ok: true, pr: $pr, head_sha: $head_sha, method: $method}'
     ;;
 
   *)
