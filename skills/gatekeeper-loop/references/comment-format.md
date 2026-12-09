@@ -6,7 +6,8 @@ Worker and gatekeeper can share one forge account, and a forge does not let an a
 
 | Marker | Written by |
 | ------ | ---------- |
-| `<!-- gatekeeper-loop: verdict=changes-requested\|clean\|approve\|escalate round=R head=SHA -->` | `verdict.py` |
+| `<!-- gatekeeper-loop: verdict=changes-requested\|clean\|approve round=R head=SHA -->` | `verdict.py` |
+| `<!-- gatekeeper-loop: ask-owner round=R head=SHA -->` | `verdict.py --ask-owner` |
 | `<!-- gatekeeper-loop: note -->` | `verdict.py --note` |
 | `<!-- gatekeeper-loop: merged head=SHA -->` | `merge.py` |
 | `<!-- gatekeeper-loop: issue-validation verdict=validated\|rejected -->` (in the issue body) | `issue_validation.py` |
@@ -14,7 +15,7 @@ Worker and gatekeeper can share one forge account, and a forge does not let an a
 | `<!-- worker-loop: needs-owner -->` | the worker |
 | `<!-- producer:fp=HEX -->` (in the issue body) | `file_issue.py` |
 
-`head` is the full SHA of the PR head at the time of the comment. `round` starts at 1. A `changes-requested`, `approve`, or `escalate` verdict starts the next round; `clean` keeps the round.
+`head` is the full SHA of the PR head at the time of the comment. `round` starts at 1. A `changes-requested` or `approve` verdict starts the next round; `clean` keeps the round. An `ask-owner` comment is a question, not a verdict (#113): it names the current round and starts no new one.
 
 ## Gatekeeper verdicts
 
@@ -26,7 +27,6 @@ Scope: <what the PR claims and whether the diff does it>
 ### Required
 
 - **G2.1** `src/auth/service.py:212` — <problem>. Expected: <fix or acceptance check>.
-- **G1.1** (kept) `src/a.ts:40` — <why the decline does not hold>. Expected: <fix>.
 
 ### Suggestions (non-blocking)
 
@@ -58,12 +58,15 @@ CI passed at <short-sha> on every required check.
 ```
 
 ```markdown
-## Gatekeeper · round 4 · Needs owner decision
+## Gatekeeper · round 4 · Arbitration — needs owner decision
 
-<the declined items or the security or intent question, both positions with file:line, and the decision needed>
+- **G1.1** `src/a.ts:40` — <the finding>.
+- Worker: <the worker's reason for the dispute, from its response>.
+- Gatekeeper: <why the dispute does not hold, with file:line evidence>.
+- Recommendation: <(a)/(b), and the pick you recommend>.
 ```
 
-`verdict.py` adds the marker line above the body.
+`verdict.py` adds the marker line above the body. `verdict.py --ask-owner` adds the `ask-owner` marker above the arbitration body and adds `blocked:owner`; the comment carries no code quality score, because it is not a verdict.
 
 ## Code quality score
 
@@ -84,7 +87,7 @@ Total **<sum>/100**.
 
 ## Worker response
 
-The worker posts one `response` for each `changes-requested` verdict, after its push, with the same round number. Then it adds `worker:done`. The label, not the comment, gives the PR back to the gatekeeper. Answer every `G` item on its own line, in this form. The decider counts `declined` for each item id: the second decline of the same item escalates.
+The worker posts one `response` for each `changes-requested` verdict, after its push, with the same round number. Then it adds `worker:done`. The label, not the comment, gives the PR back to the gatekeeper. Answer every `G` item on its own line, in this form. A `declined` answer is a dispute: the gatekeeper either accepts it (the finding closes) or does not, and then asks the owner to arbitrate (#113).
 
 ```markdown
 <!-- worker-loop: response round=2 head=<new-sha> -->

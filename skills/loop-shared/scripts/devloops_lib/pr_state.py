@@ -22,14 +22,22 @@ Rules, in this order:
 9. When the PR has an update after the last gatekeeper verdict, the gatekeeper
    reviews it. An update is a new head commit, an owner comment, `worker:done`,
    or green CI after a `clean` verdict (the gatekeeper can approve only then).
-   When the worker declined the same `G` item twice, the gatekeeper escalates.
+   When the worker disputes a `G` item and the gatekeeper does not accept the
+   dispute, the gatekeeper asks the owner: one `ask-owner` comment plus
+   `blocked:owner` (#113). It is a question, not a verdict, and does not
+   consume a review round; an unresolved finding on its own never goes to the
+   owner. When the owner answers an `ask-owner` newer than the last verdict,
+   the PR returns to the gatekeeper (`review`) ahead of the pending
+   `address-gatekeeper`, even while `blocked:owner` is still set; the next
+   verdict removes the label, and a verdict posted after the answer sends the
+   PR back to the worker.
 10. An `approve` verdict at the head with green CI and no `blocked:owner` label
    goes to the gatekeeper (`merge`). `merge.py` merges at that head only.
-11. Without an update, `clean` waits for CI and `escalate` waits for the owner.
+11. Without an update, `clean` waits for CI.
 
 `action` (each action belongs to one loop at most, so no PR goes to both):
-  review              gatekeeper  Not reviewed yet, or an update after the last verdict.
-  escalate            gatekeeper  The worker declined the same `G` item twice.
+  review              gatekeeper  Not reviewed yet, an update after the last verdict,
+                                  or an `ask-owner` answered after the last verdict (#113).
   merge               gatekeeper  Approved at the head, CI green, no `blocked:owner`.
   address-gatekeeper  worker      `changes-requested` at the head, without `worker:done`.
   resolve-conflict    worker      The PR has a merge conflict.
@@ -38,7 +46,7 @@ Rules, in this order:
                                   closed, the `clean` marker is at the head,
                                   and the head is behind the base.
   wait-ci             -           CI runs on the head, or the last verdict is `clean`.
-  wait-owner          -           `blocked:owner` without an owner answer, or an `escalate` verdict.
+  wait-owner          -           `blocked:owner` without an owner answer.
   blocked             -           A closing issue has an open blocker.
   draft               -           The PR is a draft.
   error               -           A forge lookup failed for this PR. Both loops skip it.
@@ -53,26 +61,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import CI_FAILURE, CI_PENDING, CiSummary, PrComment, PullRequest
 from devloops_lib.issue_deps import pr_blockers
-from devloops_lib.markers import BLOCKED_OWNER_LABEL, WORKER_DONE_LABEL, owner_answer, owner_comments, parse_markers
+from devloops_lib.markers import (BLOCKED_OWNER_LABEL, WORKER_DONE_LABEL, ask_owner_answered,
+                                  owner_answer, owner_comments, parse_markers)
 
-GATEKEEPER_ACTIONS = frozenset({"review", "escalate", "merge"})
+GATEKEEPER_ACTIONS = frozenset({"review", "merge"})
 WORKER_ACTIONS = frozenset({"address-gatekeeper", "resolve-conflict", "fix-ci", "rebase"})
-DECLINED_ITEM = re.compile(r"\*\*(G\d+\.\d+)\*\*[^\n]*?\bdeclined\b", re.I)
-
-
-def declined_twice(bodies: list[str]) -> list[str]:
-    """`G` items that two worker responses declined."""
-    counts: dict[str, int] = {}
-    for body in bodies:
-        for item in set(DECLINED_ITEM.findall(body)):
-            counts[item] = counts.get(item, 0) + 1
-    return sorted(item for item, n in counts.items() if n >= 2)
 
 
 def clean_at_head(verdicts: list[dict], head: str) -> bool:
@@ -96,7 +94,7 @@ def decide(
     `clean` after a real rebase, both leave the PR alone.
     """
     labels = set(pr.labels)
-    verdicts, worker = parse_markers(comments, me)
+    verdicts, _ = parse_markers(comments, me)
     last = verdicts[-1] if verdicts else None
     head = pr.head_sha
 
@@ -115,6 +113,8 @@ def decide(
                           f"{behind} commit(s) behind {pr.base_ref}; rebase onto the base")
     done = WORKER_DONE_LABEL in labels
     if last is not None and last["verdict"] == "changes-requested" and last.get("head") == head and not done:
+        if ask_owner_answered(comments, me, after=last["createdAt"]):
+            return "review", "the owner answered the ask-owner; the gatekeeper reviews"
         return "address-gatekeeper", "changes requested; the worker answers"
     if ci.state == CI_PENDING:
         return "wait-ci", f"CI pending on the head ({', '.join(ci.pending)})"
@@ -125,11 +125,6 @@ def decide(
     if owner_comments(comments, me, last["createdAt"]):
         return "review", "owner comment after the last verdict"
     if done:
-        escalated = max((v["createdAt"] for v in verdicts if v["verdict"] == "escalate"), default="")
-        declined = declined_twice([w["body"] for w in worker
-                                   if w["kind"] == "response" and w["createdAt"] > escalated])
-        if declined:
-            return "escalate", f"the worker declined {', '.join(declined)} twice"
         return "review", f"{WORKER_DONE_LABEL} after the last verdict"
     if last["verdict"] == "clean":
         return "review", "CI green after the clean verdict"
@@ -137,8 +132,6 @@ def decide(
         if BLOCKED_OWNER_LABEL in labels:
             return "wait-owner", f"approved, but {BLOCKED_OWNER_LABEL} is set"
         return "merge", "approved at the head and CI green"
-    if last["verdict"] == "escalate":
-        return "wait-owner", "escalated; the owner answers in a comment"
     return "wait-ci", "changes requested; waiting for the worker"
 
 
@@ -159,16 +152,14 @@ def summarize(forge: Forge, number: int, me: str, required_checks: list[str]) ->
         return {"number": number, "action": "error", "reason": str(e)}
     action, reason = decide(pr, comments, ci, me, open_blockers, [b.number for b in links], behind)
     verdicts, _ = parse_markers(comments, me)
-    escalated = max((v["createdAt"] for v in verdicts if v["verdict"] == "escalate"), default="")
-    reviewed = [v for v in verdicts if v["verdict"] != "escalate"]
     return {
         "number": pr.number,
         "action": action,
         "reason": reason,
-        "round": 1 + sum(1 for v in verdicts if v["verdict"] != "clean" and v["createdAt"] > escalated),
+        "round": 1 + sum(1 for v in verdicts if v["verdict"] != "clean"),
         "head": pr.head_ref,
         "headSha": pr.head_sha,
-        "reviewedHead": reviewed[-1].get("head") if reviewed else None,
+        "reviewedHead": verdicts[-1].get("head") if verdicts else None,
         "lastVerdict": verdicts[-1]["verdict"] if verdicts else None,
         "base": pr.base_ref,
         "ciState": ci.state,

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Post one gatekeeper comment with its marker, and set the verdict labels.
 
-  verdict.py N --verdict changes-requested|clean|approve|escalate --round R --body-file F
+  verdict.py N --verdict changes-requested|clean|approve --round R --body-file F
+  verdict.py N --ask-owner --round R --body-file F
   verdict.py N --note --body-file F
 
 The marker names the current head, read here. `approve` is refused unless CI
@@ -11,14 +12,19 @@ each verdict:
   changes-requested  + gatekeeper:changes-requested   - gatekeeper:review-clean, gatekeeper:approved
   clean              + gatekeeper:review-clean        - gatekeeper:changes-requested, gatekeeper:approved
   approve            + gatekeeper:approved            - gatekeeper:changes-requested
-  escalate           + blocked:owner                  - gatekeeper:approved
 
-Every verdict removes `worker:done`. A verdict after an answered escalation
-removes `blocked:owner`. A `clean` verdict removes `gatekeeper:review-clean` and
+Every verdict removes `worker:done`. A verdict posted while the gatekeeper's
+owner question (#113, `ask-owner`) is the latest question removes
+`blocked:owner`. A `clean` verdict removes `gatekeeper:review-clean` and
 adds it again, so the `labeled` event starts PR CI for the new head. When the
 head moves while an `approve` is posted, the `gatekeeper:approved` label is
 removed again and the PR returns to the queue.
-`--note` posts `<!-- gatekeeper-loop: note -->`; a note is never an owner comment.
+
+`--ask-owner` (#113) posts `<!-- gatekeeper-loop: ask-owner round=R head=SHA -->`
+for arbitration: the gatekeeper adds `blocked:owner` and removes
+`gatekeeper:approved` and `worker:done`. It is a question to the owner, not a
+verdict; it does not consume a review round. `--note` posts
+`<!-- gatekeeper-loop: note -->`; a note is never an owner comment.
 
 Exit codes: 0 posted, 2 refused (the reason is printed), 3 error.
 """
@@ -32,7 +38,8 @@ from pathlib import Path
 from devloops_lib import pr_state
 from devloops_lib.forge.base import Forge, ForgeError
 from devloops_lib.forge.models import CI_NONE, CI_SUCCESS
-from devloops_lib.markers import GATEKEEPER_VERDICTS, BLOCKED_OWNER_LABEL, WORKER_DONE_LABEL, marker, parse_markers
+from devloops_lib.markers import (GATEKEEPER_VERDICTS, ASK_OWNER, ASK_OWNER_MARKER, BLOCKED_OWNER_LABEL,
+                                  WORKER_DONE_LABEL, marker, parse_markers)
 
 CHANGES = "gatekeeper:changes-requested"
 CLEAN = "gatekeeper:review-clean"
@@ -41,7 +48,6 @@ LABELS = {
     "changes-requested": ([CHANGES], [CLEAN, APPROVED]),
     "clean": ([CLEAN], [CHANGES, APPROVED]),
     "approve": ([APPROVED], [CHANGES]),
-    "escalate": ([BLOCKED_OWNER_LABEL], [APPROVED]),
 }
 
 
@@ -49,11 +55,13 @@ class Refused(RuntimeError):
     pass
 
 
-def _escalation_open(forge: Forge, number: int, me: str) -> bool:
-    """Was the latest question on this PR the gatekeeper's `escalate` (not a worker `needs-owner`)?"""
-    verdicts, worker = parse_markers(forge.list_comments(number), me)
-    asks = [(v["createdAt"], "gatekeeper") for v in verdicts if v["verdict"] == "escalate"]
-    asks += [(w["createdAt"], "worker") for w in worker if w["kind"] == "needs-owner"]
+def _owner_question_open(forge: Forge, number: int, me: str) -> bool:
+    """Is the latest question on this PR the gatekeeper's `ask-owner` (not a worker `needs-owner`)?"""
+    comments = forge.list_comments(number)
+    _, worker = parse_markers(comments, me)
+    asks = [(w["createdAt"], "worker") for w in worker if w["kind"] == "needs-owner"]
+    asks += [(c.created_at, "gatekeeper") for c in comments
+             if c.author == me and ASK_OWNER_MARKER.match(c.body or "")]
     return bool(asks) and max(asks)[1] == "gatekeeper"
 
 
@@ -70,7 +78,7 @@ def post_verdict(forge: Forge, number: int, verdict: str, round_: int, body: str
         raise Refused(f"CI is not green at {head} ({pending}); post `clean` and wait for CI")
     add, remove = LABELS[verdict]
     remove = [*remove, WORKER_DONE_LABEL]
-    if verdict != "escalate" and BLOCKED_OWNER_LABEL in entry["labels"] and _escalation_open(forge, number, me):
+    if BLOCKED_OWNER_LABEL in entry["labels"] and _owner_question_open(forge, number, me):
         remove.append(BLOCKED_OWNER_LABEL)
     forge.post_comment(number, f"{marker('gatekeeper-loop', f'verdict={verdict} round={round_} head={head}')}\n{body.strip()}\n")
     if verdict == "clean" and CLEAN in entry["labels"]:
@@ -84,6 +92,25 @@ def post_verdict(forge: Forge, number: int, verdict: str, round_: int, body: str
     return result
 
 
+def post_ask_owner(forge: Forge, number: int, round_: int, body: str, me: str,
+                   required_checks: list[str]) -> dict:
+    """Arbitration (#113): one question to the owner, held by the `blocked:owner` label.
+
+    The body carries the finding, the worker's reason, the gatekeeper's evidence,
+    and a recommendation. It is not a verdict and does not consume a round.
+    """
+    entry = pr_state.summarize(forge, number, me, required_checks)
+    if entry["action"] == "error":
+        raise ForgeError(entry["reason"])
+    head = entry["headSha"]
+    forge.post_comment(number, f"{marker('gatekeeper-loop', f'{ASK_OWNER} round={round_} head={head}')}\n{body.strip()}\n")
+    add = [BLOCKED_OWNER_LABEL]
+    remove = [APPROVED, WORKER_DONE_LABEL]
+    forge.add_labels(number, add)
+    forge.remove_labels(number, [name for name in remove if name in entry["labels"]])
+    return {"number": number, "ask_owner": True, "head": head, "added": add}
+
+
 def post_note(forge: Forge, number: int, body: str) -> dict:
     forge.post_comment(number, f"{marker('gatekeeper-loop', 'note')}\n{body.strip()}\n")
     return {"number": number, "note": True}
@@ -94,6 +121,7 @@ def main(argv: list[str] | None = None, forge: Forge | None = None) -> int:
     parser.add_argument("number", type=int)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--verdict", choices=sorted(GATEKEEPER_VERDICTS))
+    group.add_argument("--ask-owner", action="store_true", help="post the arbitration question (#113)")
     group.add_argument("--note", action="store_true")
     parser.add_argument("--round", type=int, default=1)
     parser.add_argument("--body-file", type=Path, required=True)
@@ -107,6 +135,9 @@ def main(argv: list[str] | None = None, forge: Forge | None = None) -> int:
         forge = forge or get_forge(cfg)
         if args.note:
             result = post_note(forge, args.number, body)
+        elif args.ask_owner:
+            result = post_ask_owner(forge, args.number, args.round, body, forge.whoami(),
+                                    validate_required_checks(cfg))
         else:
             result = post_verdict(forge, args.number, args.verdict, args.round, body, forge.whoami(),
                                   validate_required_checks(cfg))

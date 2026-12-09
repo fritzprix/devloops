@@ -6,12 +6,16 @@ The CI fixtures are recorded `statusCheckRollup` output (see fixtures/):
 `running` and `running_one` were recorded while CI ran, and `skipped` holds
 only runs where every job was skipped.
 """
+import re
 import unittest
+from pathlib import Path
 
 from devloops_lib import pr_state
-from tests.loop_fakes import ME, OLD, LoopForge, comment, make_issue, make_pr, marked, response, rollup, verdict
+from tests.loop_fakes import (ME, OLD, LoopForge, ask_owner, comment, make_issue, make_pr, marked, response,
+                              rollup, verdict)
 
-T0, T1, T2, T3 = ("2026-11-29T10:00:00Z", "2026-11-29T10:30:00Z", "2026-11-29T11:00:00Z", "2026-11-29T12:00:00Z")
+T0, T1, T2, T3, T4 = ("2026-11-29T10:00:00Z", "2026-11-29T10:30:00Z", "2026-11-29T11:00:00Z",
+                      "2026-11-29T12:00:00Z", "2026-11-29T13:00:00Z")
 
 
 def decide(comments=(), checks="green", labels=(), blockers=(), all_blockers=None, required=(),
@@ -74,7 +78,7 @@ class ChangesRequestedTest(unittest.TestCase):
         self.assertEqual(decide(comments, "running", labels=["worker:done"]), "wait-ci")
 
     def test_worker_done_after_any_verdict_is_review(self):
-        for kind in ("changes-requested", "clean", "approve", "escalate"):
+        for kind in ("changes-requested", "clean", "approve"):
             with self.subTest(kind=kind):
                 self.assertEqual(decide([verdict(T0, kind)], labels=["worker:done"]), "review")
 
@@ -87,7 +91,7 @@ class ChangesRequestedTest(unittest.TestCase):
 
 class FailingCiTest(unittest.TestCase):
     def test_failing_ci_goes_to_the_worker_after_any_verdict(self):
-        for kind in ("clean", "approve", "changes-requested", "escalate"):
+        for kind in ("clean", "approve", "changes-requested"):
             with self.subTest(kind=kind):
                 self.assertEqual(decide([verdict(T0, kind)], "failed"), "fix-ci")
         self.assertEqual(decide([], "failed"), "fix-ci")
@@ -122,14 +126,16 @@ class NoUpdateTest(unittest.TestCase):
     """Without an update, the last verdict says who acts."""
 
     def test_after_each_verdict(self):
-        expected = {"changes-requested": "address-gatekeeper", "approve": "merge", "escalate": "wait-owner"}
+        expected = {"changes-requested": "address-gatekeeper", "approve": "merge"}
         for kind, action in expected.items():
             with self.subTest(kind=kind):
                 self.assertEqual(decide([verdict(T0, kind)]), action)
         self.assertEqual(decide([verdict(T0, "clean")], "running"), "wait-ci")
 
-    def test_escalate_then_owner_comment_is_review(self):
-        self.assertEqual(decide([verdict(T0, "escalate"), comment(T2, "Go with (b).")]), "review")
+    def test_ask_owner_then_owner_comment_is_review(self):
+        # #113: an arbitration question parks the PR; the owner's answer is the update.
+        self.assertEqual(decide([verdict(T0, "clean"), ask_owner(T1)], labels=["blocked:owner"]), "wait-owner")
+        self.assertEqual(decide([verdict(T0, "clean"), ask_owner(T1), comment(T2, "Go with (b).")]), "review")
 
 
 class MergeConditionTest(unittest.TestCase):
@@ -158,25 +164,56 @@ class MergeConditionTest(unittest.TestCase):
         self.assertEqual(decide(self.APPROVED, blockers=[9]), "blocked")
 
     def test_answered_blocked_owner_still_blocks_the_merge_until_the_label_goes(self):
-        comments = [verdict(T0, "escalate"), comment(T1, "Approved by me."), verdict(T2, "approve")]
+        comments = [ask_owner(T0), comment(T1, "Approved by me."), verdict(T2, "approve")]
         self.assertEqual(decide(comments, labels=["blocked:owner"]), "wait-owner")
         self.assertEqual(decide(comments), "merge")
 
 
-class EscalateTest(unittest.TestCase):
-    def test_same_item_declined_twice(self):
+class ArbitrationTest(unittest.TestCase):
+    """#113: no round limit, no decline-counting rule. A dispute the gatekeeper
+    does not accept becomes an `ask-owner` question; until then the PR stays on
+    its verdict path."""
+
+    def test_unresolved_finding_for_ten_rounds_stays_changes_requested(self):
+        # AC: G1.1 stays unresolved for 10 rounds and the worker does not dispute
+        # it. The PR keeps `changes-requested`; nothing parks it or asks the owner.
+        comments = []
+        for rnd in range(1, 11):
+            comments.append(verdict(f"2026-11-29T1{rnd:02d}:00:00Z", "changes-requested", rnd=rnd))
+            self.assertEqual(decide(list(comments)), "address-gatekeeper")
+
+    def test_a_decline_is_not_an_action_anymore(self):
+        # The old rule turned the second decline of one item into a gatekeeper
+        # action; a decline is now just a dispute the gatekeeper settles.
         comments = [verdict(T0, "changes-requested"),
                     response(T1, 1, "- **G1.1** declined — out of scope"),
                     verdict(T2, "changes-requested", rnd=2),
                     response(T3, 2, "- **G1.1** declined — still out of scope")]
-        self.assertEqual(decide(comments, labels=["worker:done"]), "escalate")
-
-    def test_declines_before_the_last_escalate_do_not_count(self):
-        comments = [response(T0, 1, "- **G1.1** declined — a"),
-                    verdict(T1, "escalate"),
-                    verdict(T2, "changes-requested"),
-                    response(T3, 1, "- **G1.1** declined — b")]
         self.assertEqual(decide(comments, labels=["worker:done"]), "review")
+
+    def test_ask_owner_is_not_a_verdict(self):
+        # The arbitration question parks the PR by its label, never by verdict
+        # counting: without the label the worker still owes its answer.
+        comments = [verdict(T0, "changes-requested"), ask_owner(T1)]
+        self.assertEqual(decide(comments, labels=["blocked:owner"]), "wait-owner")
+        self.assertEqual(decide(comments), "address-gatekeeper")
+
+    def test_answered_ask_owner_returns_to_the_gatekeeper(self):
+        # #113 G1.1: `changes-requested` -> worker response -> `ask-owner` ->
+        # owner answer. `post_ask_owner` removed `worker:done`, so the pending
+        # verdict would send the PR back to the worker; the answer returns it
+        # to the gatekeeper even with `blocked:owner` still set.
+        comments = [verdict(T0, "changes-requested"), response(T1), ask_owner(T2),
+                    comment(T3, "Go with (b).")]
+        self.assertEqual(decide(comments, labels=["blocked:owner"]), "review")
+
+    def test_a_new_verdict_after_an_answered_ask_owner_goes_back_to_the_worker(self):
+        # #113 round 2 (G1.1): the answer unblocks the pending verdict once.
+        # After the gatekeeper posts a new `changes-requested`, the worker owes
+        # that verdict again; the answered question must not loop to `review`.
+        comments = [verdict(T0, "changes-requested"), response(T1), ask_owner(T2),
+                    comment(T3, "Go with (b)."), verdict(T4, "changes-requested", rnd=2)]
+        self.assertEqual(decide(comments), "address-gatekeeper")
 
     def test_no_round_limit(self):
         comments = []
@@ -215,10 +252,12 @@ class QueueTest(unittest.TestCase):
 
     def test_entry_fields(self):
         forge = LoopForge([make_pr()])
-        forge.comments[7] = [verdict(T0, "changes-requested", OLD), verdict(T1, "escalate", OLD, 2)]
+        forge.comments[7] = [verdict(T0, "changes-requested", OLD), ask_owner(T1, OLD)]
         entry = pr_state.summarize(forge, 7, ME, [])
+        # The ask-owner question is not a verdict: it adds no round and is not
+        # the last verdict (#113).
         self.assertEqual((entry["round"], entry["reviewedHead"], entry["lastVerdict"], entry["ciState"]),
-                         (1, OLD, "escalate", "success"))
+                         (2, OLD, "changes-requested", "success"))
 
     def test_open_blocker_of_a_closing_issue_parks_the_pr(self):
         forge = LoopForge([make_pr(body="Fixes #5")])
@@ -294,6 +333,60 @@ class RebaseAfterBlockersTest(unittest.TestCase):
     def test_rebase_belongs_to_the_worker_only(self):
         self.assertIn("rebase", pr_state.WORKER_ACTIONS)
         self.assertNotIn("rebase", pr_state.GATEKEEPER_ACTIONS)
+
+
+class NoEscalationMechanismTest(unittest.TestCase):
+    """#113: the round-limit escalation mechanism stays out of the tree.
+
+    The search patterns are assembled at runtime so this file does not match
+    itself. `docs/decisions.md` and `RELEASE.md` are exempt (the issue's AC).
+    The worker's own owner question keeps its historical contract (#108): the
+    worker skill may use the old owner-question wording only on a line that
+    also names the contract (`needs-owner`, `blocked:owner`, or
+    `decision:owner`).
+    """
+
+    REPO = Path(__file__).resolve().parents[1]
+    EXEMPT = {Path("docs/decisions.md"), Path("RELEASE.md")}
+    WORKER_QUESTION = Path("skills/worker-loop/SKILL.md")
+    OWNER_CONTRACT = ("needs-owner", "blocked:owner", "decision:owner")
+
+    def _files(self, roots):
+        for root in roots:
+            for path in sorted((self.REPO / root).rglob("*")):
+                if path.is_file() and path.suffix in (".py", ".md", ".yaml", ".yml"):
+                    rel = path.relative_to(self.REPO)
+                    if rel not in self.EXEMPT:
+                        yield rel, path
+
+    def _offenders(self, pat, roots):
+        return [f"{rel}:{i}" for rel, path in self._files(roots)
+                for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                if pat.search(line)]
+
+    def test_round_limit_names_are_gone(self):
+        pat = re.compile("MAX_" + "ROUNDS|max_" + "rounds", re.I)
+        self.assertEqual(self._offenders(pat, ("skills", "tests", "docs")), [],
+                         "round-limit names found")
+
+    def test_second_decline_rule_is_gone(self):
+        pat = re.compile(r"declin\w*\s+the\s+same|declin\w*\s+twice|twice\s+declin|second\s+declin"
+                         r"|second\s+rebuttal|second\s+dispute|restate\s+once", re.I)
+        self.assertEqual(self._offenders(pat, ("skills",)), [],
+                         "the second-decline rule is back in the skills")
+
+    def test_owner_question_mechanism_is_gone(self):
+        word = re.compile("esc" + "alate", re.I)
+        label = "gatekeeper:esc" + "alated"
+        offenders = []
+        for rel, path in self._files(("skills", "tests")):
+            for i, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if label.lower() in line.lower():
+                    offenders.append(f"{rel}:{i}: {label}")
+                elif word.search(line) and not (rel == self.WORKER_QUESTION
+                                                and any(k in line for k in self.OWNER_CONTRACT)):
+                    offenders.append(f"{rel}:{i}: {line.strip()[:80]}")
+        self.assertEqual(offenders, [], "the owner-question mechanism is back:\n" + "\n".join(offenders))
 
 
 if __name__ == "__main__":

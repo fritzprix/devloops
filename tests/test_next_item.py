@@ -32,7 +32,7 @@ class WorkerNextTest(StateDirCase):
         self.assertEqual((item["kind"], item["number"], item["action"]), ("pr", 4, "fix-ci"))
 
     def test_gatekeeper_and_waiting_prs_are_skipped(self):
-        entries = [entry(n, a) for n, a in enumerate(("review", "merge", "escalate", "wait-ci", "wait-owner",
+        entries = [entry(n, a) for n, a in enumerate(("review", "merge", "wait-ci", "wait-owner",
                                                       "blocked", "draft"), 1)]
         self.assertEqual(worker_next.next_item("worker", self.forge, entries)["number"], 5)
 
@@ -59,7 +59,7 @@ class GatekeeperNextTest(unittest.TestCase):
         self.forge = LoopForge(issues=[make_issue(8, labels=("auto:producer",))])
 
     def test_pr_work_comes_before_issue_validation(self):
-        for action in ("review", "escalate", "merge"):
+        for action in ("review", "merge"):
             with self.subTest(action=action):
                 item = gatekeeper_next.next_item(self.forge, [entry(4, "fix-ci"), entry(6, action)])
                 self.assertEqual((item["kind"], item["number"], item["action"]), ("pr", 6, action))

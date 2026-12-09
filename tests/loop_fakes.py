@@ -43,6 +43,10 @@ def response(at: str, rnd: int = 1, lines: str = "") -> PrComment:
     return marked(at, f"worker-loop: response round={rnd} head={HEAD}", lines)
 
 
+def ask_owner(at: str, head: str = HEAD, rnd: int = 1) -> PrComment:
+    return marked(at, f"gatekeeper-loop: ask-owner round={rnd} head={head}")
+
+
 def make_pr(number: int = 7, *, labels: Sequence[str] = (), mergeable: Optional[bool] = True,
             draft: bool = False, head: str = HEAD, body: str = "Fixes #1", author: str = ME,
             branch: str = "fix/thing-1", checks: Optional[list] = None, merged_at: str = "",

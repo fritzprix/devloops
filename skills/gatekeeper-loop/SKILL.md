@@ -1,6 +1,6 @@
 ---
 name: gatekeeper-loop
-description: 'Reviewer and merger loop paired with worker-loop. Each tick reviews every open PR that has an update after the last verdict, posts a verdict comment (changes requested, clean, approve, escalate), merges a PR that is approved at its head with green CI, and validates `auto:producer` issues when no PR needs it. Use when the user types "/gatekeeper-loop", "/gatekeeper-loop 10m", "gatekeeper loop", or asks for an automated reviewer for worker PRs.'
+description: 'Reviewer and merger loop paired with worker-loop. Each tick reviews every open PR that has an update after the last verdict, posts a verdict comment (changes requested, clean, approve), asks the owner to arbitrate a disputed finding with `blocked:owner`, merges a PR that is approved at its head with green CI, and validates `auto:producer` issues when no PR needs it. Use when the user types "/gatekeeper-loop", "/gatekeeper-loop 10m", "gatekeeper loop", or asks for an automated reviewer for worker PRs.'
 ---
 
 # Gatekeeper Loop
@@ -14,7 +14,7 @@ Run the gatekeeper in a different agent chat from the worker. The chat that wrot
 1. Look at PRs. When a PR has an update after your last verdict (new head, `worker:done`, owner comment, or green CI after `clean`), review it and post a verdict. Failing CI goes to the worker, not to you. After your `changes-requested` at the head, the worker acts until it adds `worker:done`.
 2. Merge each PR whose action is `merge`: approved at the head, required checks green, not a draft, no conflict, no `blocked:owner`.
 3. When no PR needs you, validate `auto:producer` issues (`validated` or `rejected`).
-4. Escalate when the worker declined the same `G` item twice, or when the decision is about security or unclear intent.
+4. Arbitrate (`verdict.py N --ask-owner`) when the worker disputes a `G` item and you do not accept the dispute, or when the decision is about security or unclear intent. An unresolved finding on its own never goes to the owner: keep requesting changes until it is fixed.
 
 ## Tick
 
@@ -30,7 +30,7 @@ Run the gatekeeper in a different agent chat from the worker. The chat that wrot
   - One or more required `G` items: `changes-requested`. The PR goes to the worker.
   - No `G` item and CI is not green yet: `clean`. This adds `gatekeeper:review-clean` again, which starts PR CI.
   - No `G` item and CI is green at the head: `approve`. The script refuses `approve` when CI is not green (exit 2); then post `clean`.
-- **PR `escalate`**: post `verdict.py N --verdict escalate` with the declined items, both positions, and the decision that the owner must make. This adds `blocked:owner`. The owner answers in a comment; that comment is the next update.
+- **Arbitration** (during a `review`): when you do not accept a worker's dispute of a `G` item, or the decision is about security or unclear intent, post `verdict.py N --ask-owner --round R --body-file <file>` instead of a verdict, with the finding, the worker's reason, your evidence, and a recommendation. This adds `blocked:owner`; the PR waits for the owner, who answers in a comment. It is a question, not a verdict: it keeps the round number.
 - **PR `merge`**: `merge.py N`. It checks the state again and merges only at the approved head. Exit 1 (not merged): report the reason; the PR returns to the queue.
 - **Issue**: read the issue and its comments (`forge.py issue view N --comments`), and check the finding against `origin/<base>` (`git show`, `git grep`). `validated`: the evidence holds at the cited or another `file:line`. `rejected`: you cannot find it, it is fixed, or it duplicates an open issue (name it). Write the reason with `file:line` to a file outside the repository, then `issue_validation.py judge N --verdict validated|rejected --reason-file <file>`.
 
@@ -44,9 +44,9 @@ Read through git objects only: `git fetch origin <head>`, `forge.py pr view N --
 - Trace each changed function to its callers and callees. Check error paths, boundaries, and platform differences (paths, shell, processes on Windows, macOS, Linux).
 - Tests must run the production code path. New behavior without a test is a required `G` item.
 - Score the diff with [references/review-rubric.md](references/review-rubric.md). Also apply each project rubric in `gatekeeper.rubric_paths`. End every verdict with the `### Code quality score` block in [references/comment-format.md](references/comment-format.md). A low category must have a `G` item or an `S` suggestion that explains it. The score itself never decides the verdict.
-- Security: read the code for auth, permissions, secrets, external input, and process execution. When the change touches one of them, write what you checked with `file:line`. When the intent is not clear or the decision belongs to the owner, escalate.
+- Security: read the code for auth, permissions, secrets, external input, and process execution. When the change touches one of them, write what you checked with `file:line`. When the intent is not clear or the decision belongs to the owner, arbitrate with `--ask-owner`.
 - A required `G` item is a defect, a missing requirement, a missing test, a scope violation, a special-case rule, a second decider for the same state, a magic number, duplicated logic, or code or an option that no requirement asks for. Write it with `file:line`, the problem, and the expected fix. Other notes are `S` suggestions and never block.
-- Round 2 and later: settle each earlier `G` item (fixed, decline accepted, or kept) and review only the new diff. A kept item keeps its first id (for example `G1.1` in round 3). Do not add new findings on unchanged code.
+- Round 2 and later: settle each earlier `G` item (fixed, or decline accepted) and review only the new diff. A decline you do not accept goes to arbitration and keeps its first id (for example `G1.1` in round 3). Do not add new findings on unchanged code.
 
 ## Hard rules
 

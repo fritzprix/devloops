@@ -17,7 +17,7 @@ Each entry is one rule of the target design. The code and the skills follow thes
 | D-018 | Merge | The gatekeeper merges a PR only at the head X that it approved, when the required checks are green at X, the PR is not a draft, it has no conflict, and it has no `blocked:owner`. If the head moved, it does not merge. `merge.py` is the only caller of `forge.merge_pr`. |
 | D-019 | Owner | `blocked:owner` is the only label that stops work: no loop works on an item with this label until the owner answers in a comment or removes the label. `decision:owner` asks the owner to set a criterion; the loops continue on the draft and no queue excludes the item. |
 | D-020 | State | A waiting state is a label on the issue or PR. The slot state file does not keep it. |
-| D-021 | Review | There is no review round limit. When the worker declines the same `G` item twice, the gatekeeper escalates. |
+| D-021 | Review | There is no review round limit. The gatekeeper keeps requesting changes until a finding is fixed. When the worker disputes a finding and the gatekeeper does not accept the dispute, the gatekeeper adds `blocked:owner` with one comment holding the finding, the worker's reason, its own evidence, and a recommendation. |
 | D-022 | Worker | The worker has no skipped state. When it cannot finish an item, it posts the reason and adds `blocked:owner`. |
 | D-023 | Comments | Every loop comment starts with a loop marker. A comment without a marker is a human comment; it is an owner comment when the loop account or a repository owner, member, or collaborator wrote it. |
 | D-024 | Decider | The latest markers decide the state. Labels show the state and start CI. |
