@@ -65,7 +65,7 @@ class ApprovalTest(CandidateCase):
 
 
 class CoveringPrTest(CandidateCase):
-    def test_open_pr_covers_by_keyword_or_branch(self):
+    def test_open_pr_covers_by_keyword_not_branch(self):
         self.issue(1)
         self.issue(2)
         self.issue(3)
@@ -73,9 +73,16 @@ class CoveringPrTest(CandidateCase):
         self.pr(11, body="", branch="fix/thing-2")
         self.pr(12, body="Refs #3", branch="feature")
         candidates, excluded = self.run_list()
-        self.assertEqual(candidates, [3])
+        self.assertEqual(candidates, [2, 3])
         self.assertIn("#10", excluded[1])
-        self.assertIn("#11", excluded[2])
+        self.assertNotIn(2, excluded)  # #146: a branch name alone covers nothing
+
+    def test_merged_pr_without_a_closing_keyword_does_not_cover(self):
+        # #146: the branch name is never read as an issue number: a merged PR
+        # with branch `feat/x-7` and body `Refs #7` leaves issue 7 a candidate.
+        self.issue(7)
+        self.pr(10, body="Refs #7", branch="feat/x-7", merged_at=MERGED_AT)
+        self.assertEqual(self.run_list()[0], [7])
 
     def test_merged_pr_covers_until_the_issue_is_reopened(self):
         self.issue(1)

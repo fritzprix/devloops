@@ -29,14 +29,17 @@ class GuardTest(StateDirCase):
         self.assertEqual(self.run_guard(forge)[0], 0)
         self.assertIn("issue:5", worker_claims.load_claims())
 
-    def test_open_pr_by_keyword_or_branch_is_a_duplicate(self):
-        for pr in (make_pr(3, body="Closes #5", branch="x"), make_pr(3, body="", branch="fix/thing-5")):
-            with self.subTest(pr=pr.head_ref):
-                code, out = self.run_guard(LoopForge([pr]))
-                self.assertEqual(code, guard.EXIT_DUPLICATE)
-                self.assertIn("DUPLICATE PR", out)
-                self.assertNotIn("issue:5", worker_claims.load_claims())
-                worker_claims.claim(self.held.worker, "issue:5", token=self.held.token)
+    def test_open_pr_by_keyword_is_a_duplicate(self):
+        code, out = self.run_guard(LoopForge([make_pr(3, body="Closes #5", branch="x")]))
+        self.assertEqual(code, guard.EXIT_DUPLICATE)
+        self.assertIn("DUPLICATE PR", out)
+        self.assertNotIn("issue:5", worker_claims.load_claims())
+
+    def test_branch_name_alone_is_not_a_duplicate(self):
+        # #146: the branch name is never read as an issue number.
+        code, out = self.run_guard(LoopForge([make_pr(3, body="", branch="fix/thing-5")]))
+        self.assertEqual(code, 0)
+        self.assertIn("issue:5", worker_claims.load_claims())
 
     def test_merged_pr_is_not_a_duplicate(self):
         forge = LoopForge([make_pr(3, body="Fixes #5", merged_at="2026-11-01T00:00:00Z")])

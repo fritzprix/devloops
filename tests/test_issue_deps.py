@@ -15,15 +15,14 @@ class ClosingRefsTest(unittest.TestCase):
         pr = make_pr(body="Fixes #12, closes #3 and resolved #4. Refs #5.", branch="feature")
         self.assertEqual(issue_deps.closing_refs(pr), {3, 4, 12})
 
-    def test_branch_name_ends_with_the_issue_number(self):
-        for branch, expected in (("fix/stale-claim-7", {7}), ("feat/merge-gate-112", {112}),
-                                 ("chore/bump-deps", set()), ("fix/7-stale", set()), ("main", set())):
+    def test_branch_name_is_never_read_as_an_issue(self):
+        for branch in ("fix/stale-claim-7", "feat/merge-gate-112", "chore/bump-deps", "fix/7-stale", "main"):
             with self.subTest(branch=branch):
-                self.assertEqual(issue_deps.closing_refs(make_pr(body="", branch=branch)), expected)
+                self.assertEqual(issue_deps.closing_refs(make_pr(body="", branch=branch)), set())
 
     def test_dependency_lookups_use_keywords_only(self):
         pr = make_pr(body="", branch="chore/bump-deps-2026")
-        self.assertEqual(issue_deps.closing_keyword_refs(pr), set())
+        self.assertEqual(issue_deps.closing_refs(pr), set())
         self.assertEqual(issue_deps.pr_open_blockers(LoopForge([pr]), pr), [])
 
 
