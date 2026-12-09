@@ -98,18 +98,28 @@ def _lock_path(path: Path) -> Path:
 
 
 def load_records(path: Path | None = None) -> dict:
-    """Every slot record. A corrupt record file raises StateFileCorrupt: it is never written over."""
-    return read_json(path or slots_path())
+    """Every slot record. A corrupt record file raises StateFileCorrupt: it is never written over.
+
+    A legacy top-level `skipped` entry (the old worker skip state, removed by
+    #112/D-022) is not a slot record: it loads without an error and every
+    consumer ignores it.
+    """
+    records = read_json(path or slots_path())
+    records.pop("skipped", None)
+    return records
 
 
 def update(fn, path: Path | None = None) -> object:
     """One read-modify-write of the record file inside the one mutex.
 
     `fn(records)` mutates the records in place; its return value is returned.
+    A legacy top-level `skipped` entry is dropped on the way through, so no
+    write re-persists the dead key (#112/D-022).
     """
     path = path or slots_path()
     with exclusive(_lock_path(path)):
         records = read_json(path)
+        records.pop("skipped", None)
         result = fn(records)
         worker_state.atomic_write_json(path, records)
     return result
