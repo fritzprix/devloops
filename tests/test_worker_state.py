@@ -180,35 +180,6 @@ class WorkerStateTest(unittest.TestCase):
     def test_read_json_missing_file_is_empty(self):
         self.assertEqual(worker_state.read_json(self.claims), {})
 
-    def test_legacy_skipped_entry_loads_and_is_ignored(self):
-        # #112/D-022: the old worker `skipped` state is gone. A state file that
-        # still carries it loads without an error and no consumer sees it.
-        self.hold("worker")
-        data = json.loads(self.claims.read_text(encoding="utf-8"))
-        data["skipped"] = {"2390": {"reason": "old skip", "updatedAt": "2026-11-27T00:00:00Z"}}
-        self.claims.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        self.assertEqual(sorted(worker_slots.load_records(self.claims)), ["worker"])
-        with patch.dict(os.environ, {"DEVLOOPS_STATE_DIR": str(self.root)}):
-            status = worker_state.status()
-        self.assertIn("worker", status["workers"])
-        self.assertNotIn("skipped", status["workers"])
-
-    def test_a_write_never_re_persists_a_legacy_skipped_key(self):
-        # #112/D-022: load_records strips the legacy top-level `skipped` entry
-        # and so do writes: `update()` — and every write that goes through it,
-        # `acquire_slot` included — drops the dead key instead of saving it back.
-        self.hold("worker")
-        data = json.loads(self.claims.read_text(encoding="utf-8"))
-        data["skipped"] = {"2390": {"reason": "old skip", "updatedAt": "2026-11-27T00:00:00Z"}}
-        self.claims.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        worker_slots.update(lambda records: None, self.claims)
-        self.assertNotIn("skipped", json.loads(self.claims.read_text(encoding="utf-8")))
-        data = json.loads(self.claims.read_text(encoding="utf-8"))
-        data["skipped"] = {"2390": {"reason": "old skip"}}
-        self.claims.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        worker_slots.acquire_slot(Owner("test", "anon"), "acquire-token", path=self.claims)
-        self.assertNotIn("skipped", json.loads(self.claims.read_text(encoding="utf-8")))
-
     def test_leftover_lock_file_does_not_block_claims(self):
         # A kernel lock has no stale state: a crashed writer's file is harmless.
         self.claims.with_name("claims.json.lock").write_text("")
@@ -426,11 +397,9 @@ class NoSkippedStateTest(unittest.TestCase):
 
     The old worker recorded skips in its state file and hid those issues from
     the candidate list. The `is_skipped` filter name must not come back, and
-    the worker skill and state modules must not reintroduce the state.
-    `worker_slots.py` is the one exception: it strips a legacy `skipped` entry
-    so an old state file loads and is ignored. The word also lives on in
-    unrelated places (CI rollups, producer fingerprints, a queue picker's
-    prose, test names), which this issue does not touch.
+    the worker skill and state modules must not reintroduce the state. The
+    word also lives on in unrelated places (CI rollups, producer fingerprints,
+    a queue picker's prose, test names), which this issue does not touch.
     """
 
     REPO_ROOT = Path(__file__).resolve().parent.parent
