@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Closing references and native blocked-by links, through the forge adapter.
 
-- `closing_refs(pr)`: issues a PR closes (`Fixes #N` keywords in the title or
-  body, plus the issue number at the end of the branch name, `<type>/<slug>-<n>`).
+- `closing_refs(pr)`: issues a PR closes (`Fixes #N` keywords in the title or body).
 - `open_blockers(forge, n)`: open blocker numbers of issue `n`.
 - `pr_blockers(forge, pr)`: every blocked-by link of the issues the PR closes,
   open and closed (issue #68).
-- `pr_open_blockers(forge, pr)`: open blockers of the issues the PR closes by keyword.
+- `pr_open_blockers(forge, pr)`: open blockers of the issues the PR closes.
 
 A missing item is an error (ForgeError), never an empty list. GitHub accepts
 links between issues only: to park a PR, add the link to its closing issue.
@@ -25,23 +24,15 @@ from devloops_lib.forge.base import Forge
 from devloops_lib.forge.models import Blocker, PullRequest
 
 CLOSING_PATTERN = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b", re.I)
-# The branch name ends with the issue number: `fix/stale-claim-7`, `feat/merge-gate-112`.
-BRANCH_REF_PATTERN = re.compile(r"-(\d+)$")
-
-
-def closing_keyword_refs(pr: PullRequest) -> set[int]:
-    """Issues closed by `Fixes #N` / `Closes #N` / `Resolves #N` in the title or body.
-
-    Dependency lookups use only these, so a number in a branch name such as
-    `chore/bump-deps-2026` is never read as an issue.
-    """
-    return {int(n) for n in CLOSING_PATTERN.findall(f"{pr.title} {pr.body}")}
 
 
 def closing_refs(pr: PullRequest) -> set[int]:
-    """Keyword refs plus the branch-name number. One rule for every loop."""
-    match = BRANCH_REF_PATTERN.search(pr.head_ref or "")
-    return closing_keyword_refs(pr) | ({int(match.group(1))} if match else set())
+    """Issues closed by `Fixes #N` / `Closes #N` / `Resolves #N` in the title or body.
+
+    One rule for every loop: the branch name is never read as an issue number,
+    so a number in a branch name such as `chore/bump-deps-2026` closes nothing.
+    """
+    return {int(n) for n in CLOSING_PATTERN.findall(f"{pr.title} {pr.body}")}
 
 
 def open_blockers(forge: Forge, number: int) -> list[int]:
@@ -56,7 +47,7 @@ def pr_blockers(forge: Forge, pr: PullRequest) -> list[Blocker]:
     PR is due for a rebase.
     """
     found: dict[int, Blocker] = {}
-    for issue in closing_keyword_refs(pr):
+    for issue in closing_refs(pr):
         for blocker in forge.blocked_by(issue):
             found.setdefault(blocker.number, blocker)
     return sorted(found.values(), key=lambda b: b.number)
