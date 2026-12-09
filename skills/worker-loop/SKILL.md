@@ -38,16 +38,17 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `get_pr` has `mergeable: false` (skip `mergeable: null`).
    - `claim pr-<N>`. Checkout in a `git worktree`.
    - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`, `refresh pr-<N> <token>`.
-   - **CI must exist**: if `ci_status` is `none`, add a minimal CI workflow for the forge that runs `test_cmd` on this PR.
+   - **CI must exist**: if `ci_status` is `none`, make CI run on pull requests on this PR: add a minimal CI workflow for the forge that runs `test_cmd`, or add the `pull_request` trigger to an existing workflow that lacks it.
    - Push (explicit lease), `release pr-<N> <token>`.
 
 3. **New approved issue**:
    - If steps 1-2 found nothing, run `list_issues approved`.
-   - Filter out issues with `blocked:human`, an existing remote branch `devloops/issue-<N>`, or an existing open PR.
-   - `claim issue-<N>`. Check again that remote branch `devloops/issue-<N>` and an open PR for it do not exist (another worker may have finished after you listed); if one exists, `release` and stop.
-   - Create a detached `git worktree` at `origin/<base>`, then `git switch -c devloops/issue-<N>` in it. If a local branch of that name already exists from a crashed run, delete it first (`git branch -D`; it has no remote and no PR).
+   - Filter out issues with `blocked:human`, an existing open PR, or a merged PR whose head is `devloops/issue-<N>` (check `list_prs <base> merged`). A remote branch `devloops/issue-<N>` with no open or merged PR is an orphan from a crashed worker; do not skip it.
+   - `claim issue-<N>`. Check again with `list_prs <base> all` that no open or merged PR has head `devloops/issue-<N>` (another worker may have finished after you listed); if one exists, `release` and stop.
+   - **Orphan branch**: if remote `devloops/issue-<N>` exists and has no open or merged PR, resume on it: create a detached `git worktree` at `origin/devloops/issue-<N>`, check the work, run `test_cmd`, then open the PR with `create_pr` (body as below). Do not re-implement the issue.
+   - Otherwise create a detached `git worktree` at `origin/<base>`, then `git switch -c devloops/issue-<N>` in it. If a local branch of that name already exists from a crashed run, delete it first (`git branch -D`; it has no remote and no PR).
    - Read relevant code, implement the fix, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set), `refresh issue-<N> <token>`.
-   - **CI must exist**: if the repo has no CI workflow for the forge, add a minimal one that runs `test_cmd`, in this same PR.
+   - **CI must exist**: if the repo has no CI workflow for the forge that runs on pull requests, add a minimal one that runs `test_cmd` (or add the `pull_request` trigger to an existing workflow), in this same PR.
    - Push (explicit lease, new branch).
    - `create_pr` into `<base>` with body containing:
      - `Closes #<N>`

@@ -12,7 +12,7 @@ skills/
 `forge` is also a skill folder, so `npx skills add` installs it together with the loop skills. The claim script (`claim.sh`) is in `worker-loop` (only the worker uses it).
 
 ## Forge adapter (10 operations, subcommand call + stdout JSON)
-list_issues(label) - list_prs(base) - get_pr(head sha, base, draft, mergeable, body, labels) - create_pr(base, head, title, body) - update_pr(pr, body-file) - label_add(target, label) - comment_add(target, body) - comment_list(target -> id, author login, body, created_at) - ci_status(sha) -> pass|fail|pending|none (none = no checks and no statuses; not a pass) - merge(pr, expect_head) - exit 0 merged, 3 head moved (not an error, next tick), 1 other failure
+list_issues(label) - list_prs(base, [open|merged|closed|all]) - get_pr(head sha, base, draft, mergeable, body, labels) - create_pr(base, head, title, body) - update_pr(pr, body-file) - label_add(target, label) - comment_add(target, body) - comment_list(target -> id, author login, body, created_at) - ci_status(sha) -> pass|fail|pending|none (none = no checks and no statuses, and no workflow in the commit tree runs on pull_request/pull_request_target; not a pass. If such a workflow exists but no check has started yet, pending) - merge(pr, expect_head) - exit 0 merged, 3 head moved (not an error, next tick), 1 other failure
 Read the diff locally in a worktree with `git diff base...head`. Comments are append-only (no delete). Forgejo implements the same operations (phase 1 is a stub).
 
 ## Configuration `.devloops.yml`
@@ -38,14 +38,14 @@ PR branch pushes use `--force-with-lease=<branch>:<start sha>` with an explicit 
 base = current branch of the CWD. Work is done in a `git worktree`.
 **There is no "own PR".** Any worker can claim and fix a target PR.
 1. Target PR with a valid verdict of `changes` -> claim -> fix and test -> push -> summary comment -> release. For an Evidence/Tests finding, get the body with `get_pr`, fix it, and upload it with `update_pr` (a changed body changes the body hash, so the PR is reviewed again).
-2. Target PR with ci_status fail or none, or mergeable false -> claim -> fix (rebase for conflicts) -> push -> release. If none, add a minimal CI workflow for the forge (it runs test_cmd) to this PR. (mergeable=null is undecided; skip it.)
-3. If there is none above: an issue that is `approved`, is not `blocked:human`, and has no remote `devloops/issue-N` branch or open PR -> claim -> worktree -> read the code and implement -> test_cmd -> create the PR (`Closes #N`, Evidence, Tests) -> release. If the repository has no CI workflow for the forge, add a minimal workflow that runs test_cmd to the same PR.
+2. Target PR with ci_status fail or none, or mergeable false -> claim -> fix (rebase for conflicts) -> push -> release. If none, make CI run on pull requests on this PR: add a minimal CI workflow for the forge (it runs test_cmd), or add the pull_request trigger to an existing workflow. (mergeable=null is undecided; skip it.)
+3. If there is none above: an issue that is `approved`, is not `blocked:human`, and has no open or merged PR whose head is `devloops/issue-N` (`list_prs` with merged) -> claim -> worktree -> read the code and implement -> test_cmd -> create the PR (`Closes #N`, Evidence, Tests) -> release. If the remote branch `devloops/issue-N` exists but has no open or merged PR (orphan from a crashed worker), resume on that branch and open the PR. If the repository has no CI workflow for the forge, add a minimal workflow that runs test_cmd to the same PR.
 
 ## Gatekeeper tick (only 1 runs, phase 1: PR review only)
 1. Low mode: for a target PR with a valid (current head and body hash both match) verdict of approve, ci=pass, and mergeable, call merge(pr, expect_head) (`merge_method`). Exit 3: skip. Other failure: add the `blocked:human` label and a comment with the failure reason; do not retry automatically with another method.
 2. One target PR without a valid verdict (current head and body hash):
    - Open and verify the `file:line` references in Evidence, and check that the Tests section exists. If not, `changes`.
-   - If ci_status(head) is none, finding: no CI checks.
+   - If ci_status(head) is none, finding: CI does not run on pull requests.
    - Run test_cmd (and coverage_cmd) in its own worktree. If tests fail or coverage < coverage_min, `changes`.
    - Review the diff and write `path:line` for each finding. If there are findings, `changes`; if none, `approve`.
    - Post the verdict comment.

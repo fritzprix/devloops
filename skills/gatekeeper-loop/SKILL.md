@@ -27,7 +27,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - Read `get_pr <pr>` (body) and `comment_list <pr>`; find the most recent previous verdict comment (may be for an older `head_sha`).
    - Read `head_sha` once. Create a detached temporary worktree at exactly that sha (`git worktree add --detach <dir> <head_sha>`, remove it when done), and put this same `head_sha`, and the body hash of the `get_pr` output, in the verdict marker. Never review one commit and stamp another.
    - **Evidence & Tests**: open and verify every `file:line` in `## Evidence`, and check that `## Tests` is present. Missing or inaccurate Evidence/Tests is a finding.
-   - **CI exists**: read `ci_status(head_sha)`. If it is `none`, add a finding that the PR has no CI checks (tests must run in CI).
+   - **CI exists**: read `ci_status(head_sha)`. If it is `none`, add a finding that CI does not run on pull requests (tests must run in CI).
    - **Run checks**: run `test_cmd` in your worktree. If `coverage_cmd` is set, run it and check against `coverage_min`. Test failure or coverage below `coverage_min` is a finding.
    - **Diff review**: inspect `git diff origin/<base>...HEAD`. Record a finding with `path:line` for each defect.
    - If there are any findings, `result=changes`; otherwise `result=approve`.

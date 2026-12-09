@@ -38,3 +38,7 @@ Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
 
 - `approved`: Added by a human to mark an issue ready for workers.
 - `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).
+
+## Notes
+
+- `Closes #N` closes the issue only when the PR merges into the repository's default branch. If the base branch is not the default branch, a human must close the issue after the merge. The worker skips an issue that already has a merged `devloops/issue-<N>` PR.

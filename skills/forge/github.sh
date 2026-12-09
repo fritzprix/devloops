@@ -76,6 +76,19 @@ sha256_hex() {
   fi
 }
 
+# True when a workflow file in the tree of <sha> has a pull_request or
+# pull_request_target trigger. Simple text match on the file content.
+has_pr_workflow() {
+  local sha="$1" path
+  for path in $(gh api "repos/$REPO/contents/.github/workflows?ref=$sha" --jq '.[] | select(.name | test("\\.ya?ml$")) | .path' 2>/dev/null); do
+    if gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/$path?ref=$sha" 2>/dev/null \
+         | grep -Eq '(^|[^[:alnum:]_])pull_request(_target)?([^[:alnum:]_]|$)'; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 need_int() {
   [[ "$1" =~ ^[1-9][0-9]*$ ]] || die "not a positive integer: $1"
 }
@@ -100,18 +113,24 @@ case "$subcmd" in
     ;;
 
   list_prs)
-    [[ $# -eq 1 ]] || die "usage: github.sh list_prs <base>"
+    [[ $# -ge 1 && $# -le 2 ]] || die "usage: github.sh list_prs <base> [open|merged|closed|all]"
     base="$1"
-    gh pr list --repo "$REPO" --state open --base "$base" --limit 100 \
-      --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels \
-      | jq '[.[] | {
+    state="${2:-open}"
+    case "$state" in
+      open|merged|closed|all) ;;
+      *) die "invalid state: $state (open|merged|closed|all)" ;;
+    esac
+    gh pr list --repo "$REPO" --state "$state" --base "$base" --limit 100 \
+      --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels,state \
+      | jq 'sort_by(.number) | [.[] | {
           number,
           title,
           head: .headRefName,
           head_sha: .headRefOid,
           base: .baseRefName,
           draft: .isDraft,
-          labels: [.labels[].name]
+          labels: [.labels[].name],
+          state: (.state | ascii_downcase)
         }]'
     ;;
 
@@ -208,10 +227,10 @@ case "$subcmd" in
       else "pass"
       end
     ')"
-    # GitHub creates check runs a few seconds after a push. If the commit has
-    # no checks yet but its tree has workflow files, CI exists and is not started.
-    if [[ "$result" == '"none"' ]] \
-       && gh api "repos/$REPO/contents/.github/workflows?ref=$sha" --jq '[.[] | select(.name | test("\\.ya?ml$"))] | length' 2>/dev/null | grep -qv '^0$'; then
+    # GitHub creates check runs a few seconds after a push. If the commit has no
+    # checks yet but a workflow in its tree runs on pull requests, CI exists and is
+    # not started yet. Workflows that never run on pull requests do not count.
+    if [[ "$result" == '"none"' ]] && has_pr_workflow "$sha"; then
       result='"pending"'
     fi
     printf '%s\n' "$result"

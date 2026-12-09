@@ -21,8 +21,8 @@ Output:
 ]
 ```
 
-### `list_prs <base>`
-Lists open PRs targeting branch `<base>`.
+### `list_prs <base> [open|merged|closed|all]`
+Lists PRs targeting branch `<base>`, oldest first (ascending `number`). The optional second argument selects the state; the default is `open`. `closed` includes merged PRs and PRs closed without merge; use the `state` field to tell them apart. Use `merged` to find an issue whose `devloops/issue-<N>` PR is already merged.
 
 Output:
 ```json
@@ -34,10 +34,12 @@ Output:
     "head_sha": "abc123...",
     "base": "main",
     "draft": false,
-    "labels": []
+    "labels": [],
+    "state": "open"
   }
 ]
 ```
+`state` is `open`, `merged` or `closed`.
 
 ### `get_pr <pr>`
 Returns details for PR `<pr>`.
@@ -115,7 +117,7 @@ Output:
 ```
 
 ### `ci_status <sha>`
-Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, `"pending"`, or `"none"`. `"none"` means the commit has no checks and no statuses and its tree has no workflow files (CI does not exist); it is not a pass. If workflow files exist but no check run exists yet (GitHub creates them a few seconds after a push), the result is `"pending"`.
+Returns the aggregate CI status for commit `<sha>` as a single JSON string: `"pass"`, `"fail"`, `"pending"`, or `"none"`. `"none"` means the commit has no checks and no statuses, and no workflow file in its tree has a `pull_request` or `pull_request_target` trigger (CI does not run on pull requests); it is not a pass. If such a workflow exists but no check run exists yet (GitHub creates them a few seconds after a push), the result is `"pending"`.
 
 Output:
 ```json
