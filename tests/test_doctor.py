@@ -65,14 +65,15 @@ class LayoutTest(unittest.TestCase):
     def test_skills_side_by_side(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            missing = doctor.SKILLS[-1]
             for name in doctor.SKILLS[:-1]:
                 (root / name).mkdir()
                 (root / name / "SKILL.md").write_text("x", encoding="utf-8")
             ok, out = quiet(doctor.check_skills, root)
             self.assertFalse(ok)
-            self.assertIn("qa-loop", out)
-            (root / "qa-loop").mkdir()
-            (root / "qa-loop" / "SKILL.md").write_text("x", encoding="utf-8")
+            self.assertIn(missing, out)
+            (root / missing).mkdir()
+            (root / missing / "SKILL.md").write_text("x", encoding="utf-8")
             self.assertTrue(quiet(doctor.check_skills, root)[0])
 
     def test_the_repository_layout_passes(self):

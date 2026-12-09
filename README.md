@@ -24,14 +24,14 @@ Paste this into a coding agent opened in your project:
 
 ```text
 Install devloops into this repository.
-1. Run `npx skills add fritzprix/devloops --skill '*' -y`.
+1. Run `npx skills add fritzprix/devloops --skill worker-loop --skill gatekeeper-loop --skill loop-shared -y`.
 2. Find where the worker-loop skill was installed (for example `.agents/skills/worker-loop`); call it WORKER below.
 3. If `devloops.config.yaml` does not exist, run `python3 WORKER/scripts/doctor.py --init`. Fill it in, and ask me only for values that you cannot find. If it exists, do not change it without asking me.
 4. Run `python3 WORKER/scripts/doctor.py`. If labels are missing, ask me, then run `python3 WORKER/scripts/doctor.py --labels`. Report the result.
 Do not set up schedules.
 ```
 
-Update with `npx skills update`. Your `devloops.config.yaml` and `.devloops/` stay.
+See available updates with `npx skills check`; update with `npx skills update`. Your `devloops.config.yaml` and `.devloops/` stay.
 
 ## Configure
 

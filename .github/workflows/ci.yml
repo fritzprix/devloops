@@ -71,6 +71,34 @@ jobs:
           grep -q '\[OK\] devloops.config.yaml' "$RUNNER_TEMP/doctor.txt"
           grep -q '^Summary:' "$RUNNER_TEMP/doctor.txt"
 
+      - name: Install the three skills with the skills CLI into a new project
+        shell: bash
+        run: |
+          set -euo pipefail
+          proj="$RUNNER_TEMP/skills-cli"
+          mkdir -p "$proj"
+          git -C "$proj" init -q
+          # A file:// URL of this checkout; on Windows cygpath -m yields the D:/... drive path the URL needs.
+          case "$(uname -s)" in
+            MINGW*|MSYS*|CYGWIN*) src="file:///$(cygpath -m "$GITHUB_WORKSPACE")" ;;
+            *) src="file://$GITHUB_WORKSPACE" ;;
+          esac
+          cd "$proj"
+          npx -y skills add "$src" --skill worker-loop --skill gatekeeper-loop --skill loop-shared -y
+          for skill in worker-loop gatekeeper-loop; do
+            for script in ".agents/skills/$skill"/scripts/*.py; do
+              python "$script" --help > /dev/null || { echo "::error::$script --help failed"; exit 1; }
+            done
+          done
+          mkdir -p src
+          cd src
+          python ../.agents/skills/worker-loop/scripts/doctor.py --init
+          test -f "$proj/devloops.config.yaml"
+          # No forge remote here, so doctor fails its forge check; the skills check must pass.
+          python ../.agents/skills/worker-loop/scripts/doctor.py > "$RUNNER_TEMP/doctor-skills-cli.txt" || true
+          cat "$RUNNER_TEMP/doctor-skills-cli.txt"
+          grep -q '\[OK\] skills side by side' "$RUNNER_TEMP/doctor-skills-cli.txt"
+
   forge-integration:
     name: Forge integration (${{ matrix.forge }})
     runs-on: ubuntu-latest

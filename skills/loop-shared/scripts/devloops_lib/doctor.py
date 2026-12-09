@@ -2,8 +2,8 @@
 """Check devloops prerequisites for this project.
 
 Checks: Python >= 3.10, git, a valid devloops.config.yaml, forge detection and
-auth, push permission, every devloops skill installed side by side with
-loop-shared, and the loop labels on the repository.
+auth, push permission, the loop-shared, worker-loop, and gatekeeper-loop skills
+installed side by side, and the loop labels on the repository.
 
   doctor.py            run all checks
   doctor.py --init     create devloops.config.yaml from the template, nothing else
@@ -25,7 +25,7 @@ from devloops_lib.config import (CONFIG_NAME, ConfigError, board_decision_issues
 from devloops_lib.markers import LABELS
 
 SHARED_DIR = Path(__file__).resolve().parents[2]
-SKILLS = ("loop-shared", "worker-loop", "gatekeeper-loop", "producer-loop", "pm-loop", "qa-loop")
+SKILLS = ("loop-shared", "worker-loop", "gatekeeper-loop")
 
 
 def _report(ok: bool, name: str, detail: str = "", warn: bool = False) -> bool:
