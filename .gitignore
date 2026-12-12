@@ -1,0 +1,6 @@
+.devloops/
+.libragent/
+__pycache__/
+.pytest_cache/
+.agents/
+.claude/
