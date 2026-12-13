@@ -1,0 +1,49 @@
+name: ci
+
+# Minimal CI for devloops itself: run the configured `test_cmd` on every pull
+# request to `main`, so worker/gatekeeper and CI all use the same command.
+# The command is read from `.devloops.yml` instead of being duplicated here, so
+# the two can never drift apart. `.devloops.yml` is a flat key/value file, so a
+# small awk reader (same style as `skills/worker-loop/claim.sh`) is enough.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test_cmd
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read test_cmd from .devloops.yml
+        id: cfg
+        run: |
+          cmd="$(awk '
+            /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+            /^[[:space:]]*test_cmd[[:space:]]*:/ {
+              sub("^[[:space:]]*test_cmd[[:space:]]*:[[:space:]]*", "")
+              sub("[[:space:]]+#.*$", "")
+              gsub(/^[[:space:]]+|[[:space:]]+$|\r/, "")
+              gsub(/^["'\'']|["'\'']$/, "")
+              print
+              exit
+            }
+          ' .devloops.yml)"
+          if [ -z "$cmd" ]; then
+            echo "test_cmd is missing or empty in .devloops.yml" >&2
+            exit 1
+          fi
+          echo "test_cmd=${cmd}"
+          {
+            echo 'command<<DEVLOOPS_EOF'
+            printf '%s\n' "$cmd"
+            echo 'DEVLOOPS_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run test_cmd
+        run: bash -c "${{ steps.cfg.outputs.command }}"
