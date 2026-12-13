@@ -1,10 +1,25 @@
 name: ci
 
-# Minimal CI for devloops itself: run the configured `test_cmd` on every pull
-# request to `main`, so worker/gatekeeper and CI all use the same command.
-# The command is read from `.devloops.yml` instead of being duplicated here, so
-# the two can never drift apart. `.devloops.yml` is a flat key/value file, so a
-# small awk reader (same style as `skills/worker-loop/claim.sh`) is enough.
+# CI for devloops itself, on every pull request to `main`:
+#
+#   test        - runs the configured `test_cmd` from `.devloops.yml`, so worker,
+#                 gatekeeper and CI all use the same command. The command is read from
+#                 config instead of being duplicated here, so the two never drift apart
+#                 (`.devloops.yml` is a flat key/value file, so an awk reader in the same
+#                 style as `skills/worker-loop/claim.sh` is enough).
+#
+#   forge-smoke - exercises the read-only `skills/forge/github.sh` subcommands the loops
+#                 depend on (`list_issues`, `list_prs`, `get_pr` + `body_hash`, `ci_status`)
+#                 against this repository and validates the JSON shapes with `jq`. Read-only
+#                 by construction: the job has read-only permissions and calls no write
+#                 subcommand, so it cannot mutate issues, PRs, labels or comments.
+#
+# Required tools on the runner (Ubuntu runners ship all of them; a step asserts this):
+#   - bash, git  - the scripts themselves, plus the `origin` remote the forge adapter reads
+#   - jq         - required by `skills/forge/github.sh` and `skills/worker-loop/claim.sh`
+#   - gh         - GitHub CLI, authenticated for the smoke job as `GH_TOKEN` (GITHUB_TOKEN)
+#                  with contents/issues/pull-requests/checks/statuses: read
+# Pushing a change to `.github/workflows/` requires a token with the `workflow` scope.
 
 on:
   pull_request:
@@ -52,3 +67,62 @@ jobs:
           # workflow cannot be turned into an expression-injection vector.
           TEST_CMD: ${{ steps.cfg.outputs.command }}
         run: bash -c "$TEST_CMD"
+
+  forge-smoke:
+    name: forge-smoke (read-only)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assert required tools
+        run: |
+          set -eu
+          for t in bash git jq gh; do
+            command -v "$t" >/dev/null 2>&1 || { echo "missing required tool: $t" >&2; exit 1; }
+          done
+          printf 'bash: %s\n' "$(bash --version | head -1)"
+          printf 'git:  %s\n' "$(git --version)"
+          printf 'jq:   %s\n' "$(jq --version)"
+          printf 'gh:   %s\n' "$(gh --version | head -1)"
+
+      - name: Smoke list_issues (read-only)
+        run: |
+          set -eu
+          out="$(bash skills/forge/github.sh list_issues approved)"
+          jq -e 'type == "array" and all(.[]; has("number") and has("title") and has("labels"))' \
+            <<<"$out" >/dev/null
+          printf 'list_issues approved -> %s issue(s)\n' "$(jq 'length' <<<"$out")"
+
+      - name: Smoke list_prs (read-only)
+        run: |
+          set -eu
+          out="$(bash skills/forge/github.sh list_prs main open)"
+          jq -e 'type == "array" and all(.[]; has("number") and has("head") and has("head_sha") and has("base"))' \
+            <<<"$out" >/dev/null
+          printf 'list_prs main open -> %s PR(s)\n' "$(jq 'length' <<<"$out")"
+
+      - name: Smoke get_pr + body_hash (read-only)
+        run: |
+          set -eu
+          pr="${{ github.event.pull_request.number }}"
+          bash skills/forge/github.sh get_pr "$pr" > get_pr.json
+          jq -e 'has("number") and has("head_sha") and has("body")' get_pr.json >/dev/null
+          h="$(bash skills/forge/github.sh body_hash get_pr.json)"
+          jq -e 'type == "string" and test("^[0-9a-f]{12}$")' <<<"$h" >/dev/null
+          printf 'get_pr %s body_hash -> %s\n' "$pr" "$h"
+
+      - name: Smoke ci_status (read-only)
+        run: |
+          set -eu
+          sha="${{ github.event.pull_request.head.sha }}"
+          st="$(bash skills/forge/github.sh ci_status "$sha")"
+          jq -e '. == "pass" or . == "fail" or . == "pending" or . == "none"' <<<"$st" >/dev/null
+          printf 'ci_status %s -> %s\n' "$sha" "$st"
