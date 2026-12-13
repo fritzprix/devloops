@@ -15,7 +15,7 @@ Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
 
 ## Skills
 
-- `skills/forge`: Shared forge adapter with 10 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/forge`: Shared forge adapter with 11 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
 - `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 
@@ -38,6 +38,7 @@ Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
 
 - `approved`: Added by a human to mark an issue ready for workers.
 - `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).
+- `gatekeeper:approved` / `gatekeeper:changes-requested`: Display-only verdict labels synced by the gatekeeper when posting a verdict (the verdict comment marker remains the single source of truth).
 
 ## Notes
 

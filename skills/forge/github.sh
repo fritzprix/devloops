@@ -179,6 +179,21 @@ case "$subcmd" in
     jq -n --argjson target "$target" --arg label "$label" '{ok: true, target: $target, label: $label}'
     ;;
 
+  label_remove)
+    [[ $# -eq 2 ]] || die "usage: github.sh label_remove <target> <label>"
+    target="$1"
+    need_int "$target"
+    label="$2"
+    encoded="$(jq -rn --arg l "$label" '$l | @uri')"
+    # Idempotent: ignore 404 when the label is not on the target.
+    if ! err="$(gh api -X DELETE "repos/$REPO/issues/$target/labels/$encoded" 2>&1 >/dev/null)"; then
+      if [[ "$err" != *"404"* && "$err" != *"Not Found"* && "$err" != *"Label does not exist"* ]]; then
+        die "label_remove failed: $err"
+      fi
+    fi
+    jq -n --argjson target "$target" --arg label "$label" '{ok: true, target: $target, label: $label}'
+    ;;
+
   comment_add)
     [[ $# -eq 2 ]] || die "usage: github.sh comment_add <target> <body>"
     target="$1"

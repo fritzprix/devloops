@@ -11,16 +11,17 @@ skills/
 ```
 `forge` is also a skill folder, so `npx skills add` installs it together with the loop skills. The claim script (`claim.sh`) is in `worker-loop` (only the worker uses it).
 
-## Forge adapter (10 operations, subcommand call + stdout JSON)
-list_issues(label) - list_prs(base, [open|merged|closed|all]) - get_pr(head sha, base, draft, mergeable, body, labels) - create_pr(base, head, title, body) - update_pr(pr, body-file) - label_add(target, label) - comment_add(target, body) - comment_list(target -> id, author login, body, created_at) - ci_status(sha) -> pass|fail|pending|none, raw facts only (pending = checks or statuses exist and some are still running; none = no checks and no statuses at all; not a pass). Scripts do not read workflow files; the gatekeeper and worker decide from the workflow files at the PR head. - merge(pr, expect_head) - exit 0 merged, 3 head moved (not an error, next tick), 1 other failure
+## Forge adapter (11 operations, subcommand call + stdout JSON)
+list_issues(label) - list_prs(base, [open|merged|closed|all]) - get_pr(head sha, base, draft, mergeable, body, labels) - create_pr(base, head, title, body) - update_pr(pr, body-file) - label_add(target, label) - label_remove(target, label) - comment_add(target, body) - comment_list(target -> id, author login, body, created_at) - ci_status(sha) -> pass|fail|pending|none, raw facts only (pending = checks or statuses exist and some are still running; none = no checks and no statuses at all; not a pass). Scripts do not read workflow files; the gatekeeper and worker decide from the workflow files at the PR head. - merge(pr, expect_head) - exit 0 merged, 3 head moved (not an error, next tick), 1 other failure
 Read the diff locally in a worktree with `git diff base...head`. Comments are append-only (no delete). Forgejo implements the same operations (phase 1 is a stub).
 
 ## Configuration `.devloops.yml`
 forge (github|forgejo) - claim (local|git-ref) - mode (high|low) - test_cmd - coverage_cmd (optional, skip if absent) - coverage_min - stuck_rounds (10) - claim_ttl_min (60) - gatekeeper_user (empty = the forge account that runs the loops) - merge_method (merge|squash|rebase, default merge)
 
 ## Labels / marker
-- 2 labels: `approved` (a human adds it to an issue), `blocked:human` (excludes from the automated loops)
-- 1 verdict comment marker: `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (finding id : consecutive unresolved count)
+- 2 control labels: `approved` (a human adds it to an issue), `blocked:human` (excludes from the automated loops)
+- 2 display-only verdict labels (synced by the gatekeeper for human visibility; never read by loops as state): `gatekeeper:approved`, `gatekeeper:changes-requested`
+- 1 verdict comment marker (single source of truth): `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (finding id : consecutive unresolved count)
   The `body_hash` helper computes `body=<hash>` (first 12 hex chars of the sha256 of the `get_pr` body, line endings normalized to `\n`, trailing whitespace removed).
   A verdict is valid only when it matches both the current head and the current body hash. If either differs, the gatekeeper reviews again. A verdict counts only when its comment author equals `gatekeeper_user` (both loops ignore markers from other authors). (Native forge reviews are not used, because the forge rejects a review of your own PR with 422.)
 - Required PR body sections: `## Evidence` (`file:line` of the code read), `## Tests` (test_cmd and its output)
@@ -43,12 +44,12 @@ base = current branch of the CWD. Work is done in a `git worktree`.
 
 ## Gatekeeper tick (only 1 runs, phase 1: PR review only)
 1. Low mode: for a target PR with a valid (current head and body hash both match) verdict of approve, ci=pass, and mergeable, call merge(pr, expect_head) (`merge_method`). Exit 3: skip. Other failure: add the `blocked:human` label and a comment with the failure reason; do not retry automatically with another method.
-2. One target PR without a valid verdict (current head and body hash):
+2. Every target PR without a valid verdict (current head and body hash), oldest first:
    - Open and verify the `file:line` references in Evidence, and check that the Tests section exists. If not, `changes`.
    - If ci_status(head) is none, read the workflow files at the PR head: if a workflow should run test_cmd on pull requests to this base, wait (skip this PR this tick, no verdict, does not count toward stuck); otherwise finding: CI does not run on pull requests.
    - Run test_cmd (and coverage_cmd) in its own worktree. If tests fail or coverage < coverage_min, `changes`.
    - Review the diff and write `path:line` for each finding. If there are findings, `changes`; if none, `approve`.
-   - Post the verdict comment.
+   - Post the verdict comment, sync display verdict labels (`gatekeeper:approved` / `gatekeeper:changes-requested`), track findings, and run the stuck check (steps 3-4) before moving to the next PR.
 3. Finding tracking: before posting a verdict, read the previous verdict marker of this PR (it can be for an older head). A still-unresolved previous finding keeps its id and its count + 1; a resolved finding is dropped; a new finding gets a new id with count 1. Write `- [G1] path:line - text` in the body. Missing Evidence/Tests, no CI checks (none), test failure and coverage below the minimum get an id like other findings.
 4. Stuck: if a finding count reaches `stuck_rounds` (10), add `blocked:human` (both modes).
 

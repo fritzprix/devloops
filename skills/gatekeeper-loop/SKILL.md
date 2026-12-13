@@ -23,7 +23,8 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - Any other failure (exit `1`): `comment_add <pr>` with the failure reason (stderr; the comment must not start with a verdict marker), then `label_add <pr> blocked:human`. Do not retry with another merge method.
    - In `high` mode, humans merge; skip this step.
 
-2. **Review one target PR without a valid verdict (current `head_sha` and current body hash)**:
+2. **Review every target PR without a valid verdict (current `head_sha` and current body hash)**:
+   - Iterate oldest first over all target PRs that do not have a valid verdict for their current `head_sha` and body hash (new PRs or PRs updated since the last verdict). For each such PR, run steps 2–4 below (skipping a PR does not stop the tick; continue to the next PR):
    - Read `get_pr <pr>` (body) and `comment_list <pr>`; find the most recent previous verdict comment (may be for an older `head_sha`).
    - Read `head_sha` once. Create a detached temporary worktree at exactly that sha (`git worktree add --detach <dir> <head_sha>`, remove it when done), and put this same `head_sha`, and the body hash of the `get_pr` output, in the verdict marker. Never review one commit and stamp another.
    - **Evidence & Tests**: open and verify every `file:line` in `## Evidence`, and check that `## Tests` is present. Missing or inaccurate Evidence/Tests is a finding.
@@ -40,6 +41,9 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - Post one comment via `comment_add <pr> <body>` containing:
      - Marker: `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (`findings=` is empty when `approve`).
      - One line per finding: `- [G1] path:line - text`.
+   - Sync display-only verdict labels (the verdict marker remains the single source of truth; loops never read these labels for state):
+     - If `result=approve`: `label_add <pr> gatekeeper:approved` and `label_remove <pr> gatekeeper:changes-requested`.
+     - If `result=changes`: `label_add <pr> gatekeeper:changes-requested` and `label_remove <pr> gatekeeper:approved`.
 
 4. **Stuck check (both `high` and `low` modes)**:
    - If any finding's count is `>= stuck_rounds`, call `label_add <pr> blocked:human`.

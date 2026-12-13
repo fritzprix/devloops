@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 10 subcommands.
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 11 subcommands.
 
 ## Conventions
 
@@ -91,6 +91,14 @@ Adds `<label>` to issue or PR number `<target>`.
 Output:
 ```json
 {"ok": true, "target": 12, "label": "blocked:human"}
+```
+
+### `label_remove <target> <label>`
+Removes `<label>` from issue or PR number `<target>`. Idempotent: succeeds if the label is not present.
+
+Output:
+```json
+{"ok": true, "target": 12, "label": "gatekeeper:changes-requested"}
 ```
 
 ### `comment_add <target> <body>`
