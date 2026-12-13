@@ -1,6 +1,6 @@
 ---
 name: worker-loop
-description: Runs one devloops worker tick: fixes changes-requested or failing devloops PRs, or implements one approved issue in a git worktree.
+description: 'Runs one devloops worker tick: fixes changes-requested or failing devloops PRs, or implements one approved issue in a git worktree.'
 ---
 
 # worker-loop

@@ -1,6 +1,6 @@
 ---
 name: gatekeeper-loop
-description: Runs one devloops gatekeeper tick: reviews devloops PRs with finding tracking, marks stuck PRs blocked:human, and merges approved PRs in low mode.
+description: 'Runs one devloops gatekeeper tick: reviews devloops PRs with finding tracking, marks stuck PRs blocked:human, and merges approved PRs in low mode.'
 ---
 
 # gatekeeper-loop
