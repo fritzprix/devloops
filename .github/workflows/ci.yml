@@ -46,4 +46,9 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Run test_cmd
-        run: bash -c "${{ steps.cfg.outputs.command }}"
+        env:
+          # Passed through env, never interpolated into the shell script text:
+          # a `test_cmd` containing quotes, `$` or backticks stays data, and the
+          # workflow cannot be turned into an expression-injection vector.
+          TEST_CMD: ${{ steps.cfg.outputs.command }}
+        run: bash -c "$TEST_CMD"
