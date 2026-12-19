@@ -1,6 +1,6 @@
 ---
 name: forge
-description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 11 JSON subcommands.
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 12 JSON subcommands.
 ---
 
 # forge
@@ -36,6 +36,7 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `create_pr <base> <head> <title> <body>`
 - `update_pr <pr> <body-file>`
 - `body_hash <get_pr-json-file|->` (local helper, no network)
+- `ensure_labels` (install/setup; idempotent)
 - `label_add <target> <label>`
 - `label_remove <target> <label>`
 - `comment_add <target> <body>`
@@ -45,7 +46,14 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 
 ## Prerequisites
 
-- `gh` is logged in with the `workflow` scope (`gh auth refresh -s workflow`). Without it, a push that adds `.github/workflows/*.yml` is rejected.
+Run all forge scripts with **bash** (on Windows use [Git Bash](https://git-scm.com/), not the WSL `bash` stub in System32).
+
+Per `forge` in `.devloops.yml` (default `github`):
+
+- **github**: `gh` and `jq`. Log in with the `workflow` scope (`gh auth refresh -s workflow`). Without it, a push that adds `.github/workflows/*.yml` is rejected.
+- **forgejo**: (phase 1 stub)
+
+`jq` on Windows without admin: download `jq-windows-amd64.exe` from the [jq release](https://github.com/jqlang/jq/releases), rename to `jq.exe`, and put it on `PATH` (a new shell may be needed before agents see it).
 
 ## Rules
 
