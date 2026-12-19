@@ -23,12 +23,10 @@ Paste the block below into any agent that can run shell commands (Claude Code, C
 ```text
 Install the devloops skills for me in the current workspace.
 
-1. Read `forge` from `.devloops.yml` (default `github`). Install prerequisites: Node.js/npx, bash, git, jq, and the forge CLI for that adapter (see `skills/forge/SKILL.md` — for `github`, run `gh auth status` and fix login or missing `workflow` scope with `gh auth login` / `gh auth refresh -s workflow`; these may open a browser). On Windows, use Git Bash for `.sh` scripts and follow the `jq` note in `skills/forge/SKILL.md` if needed.
-2. Run: npx skills add fritzprix/devloops --skill '*' -y
-3. If step 2 fails with SKILLS_PROMPT_REQUIRES_TTY or "Installation cancelled", rerun: npx skills add fritzprix/devloops --skill '*' -y --copy
-4. From the repo root (git remote `origin` must point at this forge repo), run the forge setup script: `bash .agents/skills/forge/<forge>.sh ensure_labels` (e.g. `github.sh`). The JSON output must include all four labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested.
-5. Verify with `npx skills list`: forge, worker-loop and gatekeeper-loop must all be listed.
-6. Report where the skills were installed and the result of each check. Do not start any loop yet.
+1. Ensure Node.js/npx is available (install Node.js if missing). Run: npx skills add fritzprix/devloops --skill '*' -y. If that fails with SKILLS_PROMPT_REQUIRES_TTY or "Installation cancelled", rerun: npx skills add fritzprix/devloops --skill '*' -y --copy
+2. Read `forge` from `.devloops.yml` (default `github`). Install or fix remaining prerequisites (`bash`, `git`, `jq`, forge CLI) per `.agents/skills/forge/SKILL.md` (for `github`, run `gh auth status` and fix login or missing `workflow` scope; on Windows, run `.sh` scripts via Git Bash).
+3. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all four labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested.
+4. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop). Report install paths and each check; do not start any loop yet.
 ```
 
 ## Skills
