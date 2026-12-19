@@ -5,13 +5,29 @@ All state lives in the forge (labels, comments, PRs) and a lightweight claim loc
 
 ## Install
 
+Prerequisites: Node.js (`npx`), `git`, `jq`, and the GitHub CLI (`gh`) logged in with the `workflow` scope (`gh auth login`, then `gh auth refresh -s workflow`).
+
+### For humans
+
 ```bash
-npx skills add <owner>/<repo>
+npx skills add fritzprix/devloops --all
 ```
 
-This installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`).
+This installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`) into your agent's skill directory (`.agents/skills/`, plus agent-specific dirs such as `.claude/skills/`) and records them in `skills-lock.json`. The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. Verify with `npx skills list`.
 
-Prerequisites: `git`, `gh` (logged in, with the `workflow` scope), `jq`.
+### Agent instruction (copy-paste)
+
+Paste the block below into any agent that can run shell commands (Claude Code, Codex CLI, LibrAgent, ...), with its working directory set to the workspace where the skills should be installed:
+
+```text
+Install the devloops skills for me in the current workspace.
+
+1. Check prerequisites and fix anything missing: Node.js/npx (install Node.js if absent), git, jq, and GitHub CLI (gh). For gh, run `gh auth status`; if it is not logged in or lacks the `workflow` scope, run `gh auth login` and then `gh auth refresh -s workflow` - these may open a browser, so tell me when you need me to complete one.
+2. Run: npx skills add fritzprix/devloops --all
+3. If step 2 fails with SKILLS_PROMPT_REQUIRES_TTY or "Installation cancelled", rerun it as: npx skills add fritzprix/devloops --skill '*' --agent '*' --yes
+4. Verify with `npx skills list`: forge, worker-loop and gatekeeper-loop must all be listed.
+5. Report where the skills were installed and the result of each check. Do not start any loop yet.
+```
 
 ## Skills
 
