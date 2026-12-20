@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 12 subcommands.
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 12 remote forge operations + 1 local helper (body_hash).
 
 ## Conventions
 

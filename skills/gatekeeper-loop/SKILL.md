@@ -9,6 +9,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
 
 ## Setup
 
+- **Sync skills**: unless the current repository is devloops itself (a `skills/worker-loop/SKILL.md` file exists at the repository root), run `npx skills add fritzprix/devloops --skill '*' -y`. If the command fails (for example offline), warn and continue with the installed copy. If this `SKILL.md` changed, re-read it before running the tick.
 - Read `.devloops.yml`: `forge` (default `github`), `mode` (`high`|`low`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `stuck_rounds` (default `10`), `merge_method` (default `merge`), `gatekeeper_user` (empty = the forge account you run as; GitHub: `gh api user --jq .login`).
 - `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
 - **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
