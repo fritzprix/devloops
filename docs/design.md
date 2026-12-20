@@ -1,4 +1,4 @@
-# devloops v2 - phase 1 design (one page)
+# devloops - phase 1 design (one page)
 
 Goal: build from an empty folder. Two skills + a shared forge adapter + a claim interface. All state is in the forge (labels, comments, PRs) and in the claim store.
 

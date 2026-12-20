@@ -1,4 +1,4 @@
-# devloops v2
+# devloops
 
 Minimal agent loop skills for autonomous issue implementation and PR review.
 All state lives in the forge (labels, comments, PRs) and a lightweight claim lock - no state database.
