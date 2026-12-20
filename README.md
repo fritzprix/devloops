@@ -14,7 +14,7 @@ npx skills add fritzprix/devloops --skill '*' -y
 bash .agents/skills/forge/github.sh ensure_labels
 ```
 
-The first command installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`) under `.agents/skills/` and records them in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (swap `github.sh` for `forgejo.sh` if `forge` in `.devloops.yml` is `forgejo`). Verify skills with `npx skills list` and labels with `bash .agents/skills/forge/github.sh ensure_labels` (stdout JSON should list all four devloops labels).
+The first command installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`) under `.agents/skills/` and records them in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
 
 ### Agent instruction (copy-paste)
 
