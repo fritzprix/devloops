@@ -9,7 +9,8 @@ TMP_GIT="$(mktemp -d)"
 GH_LOG="${STUB_DIR}/gh.log"
 : >"$GH_LOG"
 PAGES="${STUB_DIR}/pages"
-mkdir -p "$PAGES"
+OPEN_PAGES="${STUB_DIR}/open_pages"
+mkdir -p "$PAGES" "$OPEN_PAGES"
 
 cleanup() {
   rm -rf "$STUB_DIR" "$TMP_GIT"
@@ -28,7 +29,8 @@ fi
 shift
 # Emulate `gh api --paginate <url> --jq <filter>`: the real gh applies --jq to each
 # page and prints the filtered results as one concatenated stream. Fixture pages are
-# page1.json, page2.json, ... in $GH_STUB_PAGES (one JSON array per page).
+# page1.json, page2.json, ... in $GH_STUB_PAGES (labeled issues call) or
+# $GH_STUB_OPEN_PAGES (repo-wide open issues call); one JSON array per page.
 url=""
 jq_filter="."
 while [[ $# -gt 0 ]]; do
@@ -54,7 +56,13 @@ case "$url" in
     printf 'stub gh: unexpected api url: %s\n' "$url" >&2
     exit 1
   esac
-pages_dir="${GH_STUB_PAGES:?}"
+# The labeled call carries a labels= query parameter; the repo-wide open-issues call
+# does not. Serve the matching fixture directory so tests can tell the two apart.
+if [[ "$url" == *"labels="* ]]; then
+  pages_dir="${GH_STUB_PAGES:?}"
+else
+  pages_dir="${GH_STUB_OPEN_PAGES:?}"
+fi
 for page in "$pages_dir"/page*.json; do
   [[ -e "$page" ]] || continue
   jq -c "$jq_filter" "$page"
@@ -89,6 +97,7 @@ check() {
 
 export GH_STUB_LOG="$GH_LOG"
 export GH_STUB_PAGES="$PAGES"
+export GH_STUB_OPEN_PAGES="$OPEN_PAGES"
 export PATH="${STUB_DIR}:${PATH}"
 
 # --- Case 1: blocked flag, pull-request filtering, sort across two pages ---
@@ -136,7 +145,89 @@ echo '[]' >"$PAGES/page1.json"
 out="$(bash "$GITHUB_SH" list_issues approved)"
 check "empty issue list yields empty array" '.' '[]' "$out"
 
-# --- Case 4: REST call shape: paginated endpoint, URL-encoded label ---
+# --- Case 4: body Blocked-by lines resolve against open repo issues ---
+rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json
+cat >"$PAGES/page1.json" <<'JSON'
+[
+  {"number": 20, "title": "Body ref to labeled open issue", "body": "Depends on work.\nBlocked-by: #21\n",
+   "labels": [{"name": "approved"}]},
+  {"number": 21, "title": "Labeled blocker", "body": "Blocker work.", "labels": [{"name": "approved"}]},
+  {"number": 22, "title": "Body ref to unlabeled open issue", "body": "- Blocked by: #23",
+   "labels": [{"name": "approved"}]},
+  {"number": 24, "title": "Body ref to closed issue", "body": "Blocked-by: #25",
+   "labels": [{"name": "approved"}]},
+  {"number": 26, "title": "Self reference ignored", "body": "Blocked-by: #26",
+   "labels": [{"name": "approved"}]},
+  {"number": 27, "title": "Prose without numbers ignored", "body": "Blocked by the weather team\nBlocked-by: TBD",
+   "labels": [{"name": "approved"}]},
+  {"number": 28, "title": "Native blocker with body ref", "body": "Blocked-by: #29",
+   "labels": [{"name": "approved"}],
+   "issue_dependencies_summary": {"blocked_by": 1, "blocking": 0, "total_blocked_by": 1, "total_blocking": 0}},
+  {"number": 30, "title": "No dependencies", "body": "Nothing to wait for.", "labels": [{"name": "approved"}]},
+  {"number": 32, "title": "Body ref to open pull request", "body": "Blocked-by: #31",
+   "labels": [{"name": "approved"}]}
+]
+JSON
+cat >"$OPEN_PAGES/page1.json" <<'JSON'
+[
+  {"number": 20, "title": "Body ref to labeled open issue", "body": "...", "labels": [{"name": "approved"}]},
+  {"number": 21, "title": "Labeled blocker", "body": "...", "labels": [{"name": "approved"}]},
+  {"number": 23, "title": "Unlabeled open blocker", "body": "...", "labels": []},
+  {"number": 31, "title": "Open pull request", "body": "...", "labels": [],
+   "pull_request": {"url": "https://api.github.com/repos/test-owner/test-repo/pulls/31"}}
+]
+JSON
+: >"$GH_LOG"
+out="$(bash "$GITHUB_SH" list_issues approved)"
+check "blocked = native or open body Blocked-by ref (labeled, unlabeled, closed, self, prose, PR)" \
+  'map({number, blocked})' \
+  '[{"number": 20, "blocked": true},
+    {"number": 21, "blocked": false},
+    {"number": 22, "blocked": true},
+    {"number": 24, "blocked": false},
+    {"number": 26, "blocked": false},
+    {"number": 27, "blocked": false},
+    {"number": 28, "blocked": true},
+    {"number": 30, "blocked": false},
+    {"number": 32, "blocked": false}]' "$out"
+open_log_line="$(sed -n 2p "$GH_LOG")"
+want_open_log='api --paginate repos/test-owner/test-repo/issues?state=open&per_page=100 --jq .[]'
+if [[ "$open_log_line" == "$want_open_log" ]]; then
+  pass "open-issues lookup uses the unfiltered paginated REST endpoint"
+else
+  fail "open-issues call shape (got: $open_log_line)"
+fi
+call_count="$(wc -l <"$GH_LOG")"
+if [[ "$call_count" -eq 2 ]]; then
+  pass "exactly two API calls when body refs need resolving"
+else
+  fail "expected 2 API calls, got $call_count"
+fi
+
+# --- Case 5: no extra open-issues call when no unblocked issue has body refs ---
+rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json
+cat >"$PAGES/page1.json" <<'JSON'
+[
+  {"number": 40, "title": "Plain body", "body": "No dependency lines here", "labels": [{"name": "approved"}]},
+  {"number": 41, "title": "Native blocked with body ref", "body": "Blocked-by: #42",
+   "labels": [{"name": "approved"}],
+   "issue_dependencies_summary": {"blocked_by": 1, "blocking": 0, "total_blocked_by": 1, "total_blocking": 0}}
+]
+JSON
+: >"$GH_LOG"
+out="$(bash "$GITHUB_SH" list_issues approved)"
+check "native blocker stays blocked; plain issue not blocked" 'map({number, blocked})' \
+  '[{"number": 40, "blocked": false}, {"number": 41, "blocked": true}]' "$out"
+call_count="$(wc -l <"$GH_LOG")"
+if [[ "$call_count" -eq 1 ]]; then
+  pass "open-issues lookup skipped when no unblocked issue has body refs"
+else
+  fail "open-issues lookup should be skipped (log lines: $call_count)"
+fi
+
+# --- Case 6: REST call shape: paginated endpoint, URL-encoded label ---
+rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json
+echo '[]' >"$PAGES/page1.json"
 : >"$GH_LOG"
 out="$(bash "$GITHUB_SH" list_issues 'my label')"
 log_line="$(head -1 "$GH_LOG")"
@@ -147,7 +238,7 @@ else
   fail "gh api call shape (got: $log_line)"
 fi
 
-# --- Case 5: argument count ---
+# --- Case 7: argument count ---
 set +e
 usage_err="$(bash "$GITHUB_SH" list_issues 2>&1)"
 usage_rc=$?
