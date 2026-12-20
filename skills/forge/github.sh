@@ -94,9 +94,17 @@ case "$subcmd" in
   list_issues)
     [[ $# -eq 1 ]] || die "usage: github.sh list_issues <label>"
     label="$1"
-    gh issue list --repo "$REPO" --state open --label "$label" --limit 100 \
-      --json number,title,body,labels \
-      | jq 'sort_by(.number) | [.[] | {number, title, body, labels: [.labels[].name]}]'
+    # The REST issues endpoint is the only one that returns issue_dependencies_summary;
+    # `gh issue list --json` has no blocked-by summary. blocked_by counts open blockers
+    # only (total_blocked_by counts open and closed together). --paginate + --jq '.[]'
+    # flattens pages into one stream that jq -s slurps back (same pattern as comment_list).
+    # REST /issues also lists pull requests, so drop them here.
+    encoded_label="$(jq -rn --arg l "$label" '$l | @uri')"
+    gh api --paginate "repos/$REPO/issues?state=open&labels=$encoded_label&per_page=100" --jq '.[]' \
+      | jq -s '[.[] | select(.pull_request == null)
+          | {number, title, body, labels: [.labels[].name],
+             blocked: ((.issue_dependencies_summary.blocked_by // 0) > 0)}]
+          | sort_by(.number)'
     ;;
 
   list_prs)

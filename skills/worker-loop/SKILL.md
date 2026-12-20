@@ -43,7 +43,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 
 3. **New approved issue**:
    - If steps 1-2 found nothing, run `list_issues approved`.
-   - Filter out issues with `blocked:human`, an existing open PR, or a merged PR whose head is `devloops/issue-<N>` (check `list_prs <base> merged`).
+   - Filter out issues with `blocked:human`, `blocked: true` in the `list_issues` output (an open blocking dependency), an existing open PR, or a merged PR whose head is `devloops/issue-<N>` (check `list_prs <base> merged`).
    - `claim issue-<N>`, then `git fetch origin`. Check again with `list_prs <base> all`: if an open PR from `devloops/issue-<N>` exists, skip it (the PR flow handles it); if a merged PR exists, skip it. Otherwise continue. If you skip, `release` and stop.
    - Always start fresh: create a detached `git worktree` at `origin/<base>`, then `git switch -c devloops/issue-<N>` in it. If a local branch of that name already exists from a crashed run, delete it first (`git branch -D`). Do not resume an old remote `devloops/issue-<N>` branch; the push below overwrites it.
    - Read relevant code, implement the fix, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set).
