@@ -29,9 +29,13 @@ Install the devloops skills for me in the current workspace.
 4. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop). Report install paths and each check; do not start any loop yet.
 ```
 
+### Update
+
+To refresh the skills in a target repository, re-run `npx skills add fritzprix/devloops --skill '*' -y` from the repository root (the same command as install; it updates the installed copies under `.agents/skills/` and `skills-lock.json`). The `worker-loop` and `gatekeeper-loop` skills run this at the start of each tick unless the current repository is devloops itself.
+
 ## Skills
 
-- `skills/forge`: Shared forge adapter with 12 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/forge`: Shared forge adapter with 12 remote forge operations + 1 local helper (body_hash) (`github.sh` via `gh`, `forgejo.sh` stub).
 - `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 
@@ -52,7 +56,7 @@ Install the devloops skills for me in the current workspace.
 
 ## Labels
 
-- `approved`: Added by a human to mark an issue ready for workers.
+- `approved`: Added by a human to mark an issue ready for workers. When adding it, also check that any forge `blocked-by` links are set on the issue.
 - `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).
 - `gatekeeper:approved` / `gatekeeper:changes-requested`: Display-only verdict labels synced by the gatekeeper when posting a verdict (the verdict comment marker remains the single source of truth).
 
