@@ -43,7 +43,7 @@ base = current branch of the CWD. Work is done in a `git worktree`.
 3. If there is none above: an issue that is `approved`, is not `blocked:human`, has no open blocking dependency (`blocked: true` from `list_issues`), and has no open or merged PR whose head is `devloops/issue-N` (`list_prs` with merged) -> claim -> `git fetch` -> check again (open PR: skip, the PR flow handles it; merged PR: skip) -> new worktree from base, always start fresh -> read the code and implement -> test_cmd -> push with `--force-with-lease=refs/heads/devloops/issue-N:<current remote sha, or empty if none>` to `HEAD:refs/heads/devloops/issue-N` (overwrites an existing remote branch) -> create the PR (`Closes #N`, Evidence, Tests) -> release. If the repository has no CI workflow for the forge that runs on pull requests, add a minimal workflow that runs test_cmd (or add the pull_request trigger to an existing workflow) to the same PR.
 
 ## Gatekeeper tick (only 1 runs, phase 1: PR review only)
-1. Low mode: for a target PR with a valid (current head and body hash both match) verdict of approve, ci=pass, and mergeable, call merge(pr, expect_head) (`merge_method`). Exit 3: skip. Other failure: add the `blocked:human` label and a comment with the failure reason; do not retry automatically with another method.
+1. Low mode: for a target PR with a valid (current head and body hash both match) verdict of approve, ci=pass, and mergeable, first check the linked issue (extract `<N>` from the branch `devloops/issue-<N>`): if its `blocked` is `true` in `list_issues approved` (a confirmed open blocked-by dependency), skip merging that PR this tick - no `blocked:human`, no verdict. Otherwise call merge(pr, expect_head) (`merge_method`). Exit 3: skip. Other failure: add the `blocked:human` label and a comment with the failure reason; do not retry automatically with another method.
 2. Every target PR without a valid verdict (current head and body hash), oldest first:
    - Open and verify the `file:line` references in Evidence, and check that the Tests section exists. If not, `changes`.
    - If ci_status(head) is none, read the workflow files at the PR head: if a workflow should run test_cmd on pull requests to this base, wait (skip this PR this tick, no verdict, does not count toward stuck); otherwise finding: CI does not run on pull requests.
@@ -58,7 +58,7 @@ base = current branch of the CWD. Work is done in a `git worktree`.
 |---|---|---|
 | issue `approved` | human | human (automatic approval is phase 2) |
 | PR verdict | gatekeeper verdict | gatekeeper verdict |
-| merge | human | gatekeeper: valid verdict=approve, ci=pass, mergeable (`merge_method`; on failure `blocked:human`) |
+| merge | human | gatekeeper: valid verdict=approve, ci=pass, mergeable, linked issue not `blocked: true` (`merge_method`; on failure `blocked:human`) |
 | stuck | `blocked:human` | `blocked:human` |
 
 ## Out of scope
