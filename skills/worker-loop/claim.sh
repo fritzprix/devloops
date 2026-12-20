@@ -105,7 +105,7 @@ start_heartbeat() {
       if [[ -n "$watch_pid" ]] && ! kill -0 "$watch_pid" 2>/dev/null; then
         exit 0
       fi
-      touch "${lockdir}" 2>/dev/null || exit 0
+      touch -c "${lockdir}" 2>/dev/null || exit 0
       sleep "$interval"
     done
   ) </dev/null >/dev/null 2>&1 &
