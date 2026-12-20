@@ -36,7 +36,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Push (explicit lease), add a summary comment (`comment_add`), `release pr-<N> <token>`.
 
 2. **PR with failing CI or merge conflict**:
-   - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `get_pr` has `mergeable: false` (skip `mergeable: null`).
+   - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `git merge-tree --write-tree origin/<base> <head_sha>` exits non-zero (the PR has a merge conflict).
    - `claim pr-<N>`. Checkout in a `git worktree`.
    - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`.
    - **Evidence & Tests**: the fix or rebase moves `HEAD`, so the PR body's `## Evidence` (`file:line` references) and `## Tests` (`test_cmd` output) can go stale for the gatekeeper's checks. Take the body from `get_pr`, update both sections for the new `HEAD` and the `test_cmd` run, write it to a temp file, and call `update_pr <pr> <body-file>` before finishing the tick.
