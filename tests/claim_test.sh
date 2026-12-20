@@ -6,7 +6,17 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 CLAIM_SH="${REPO_ROOT}/skills/worker-loop/claim.sh"
 
 TMPDIR_TEST="$(mktemp -d)"
+CLAIMS_ROOT="$TMPDIR_TEST/repo/.git/devloops/claims"
 cleanup() {
+  local pf hb
+  # Leave no stray heartbeat processes behind on exit.
+  for pf in "$CLAIMS_ROOT"/*/heartbeat.pid; do
+    [[ -f "$pf" ]] || continue
+    hb="$(cat "$pf" 2>/dev/null || true)"
+    if [[ "$hb" =~ ^[0-9]+$ ]]; then
+      kill "$hb" 2>/dev/null || true
+    fi
+  done
   rm -rf "$TMPDIR_TEST"
 }
 trap cleanup EXIT
@@ -93,8 +103,9 @@ if [[ -n "$second_token" ]]; then
   bash "$CLAIM_SH" release issue-1 "$second_token" >/dev/null
 fi
 
-# 5. Expired lock takeover
-res_exp1="$(DEVLOOPS_CLAIM_TTL_SEC=1 bash "$CLAIM_SH" claim pr-42)"
+# 5. Expired lock takeover (heartbeat disabled via DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0:
+# simulates a claim whose host process is gone, so nothing renews the lock)
+res_exp1="$(DEVLOOPS_CLAIM_TTL_SEC=1 DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0 bash "$CLAIM_SH" claim pr-42)"
 if [[ "$res_exp1" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   old_token="${BASH_REMATCH[1]}"
 else
@@ -104,7 +115,7 @@ fi
 
 sleep 2
 
-res_exp2="$(DEVLOOPS_CLAIM_TTL_SEC=1 bash "$CLAIM_SH" claim pr-42)"
+res_exp2="$(DEVLOOPS_CLAIM_TTL_SEC=1 DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0 bash "$CLAIM_SH" claim pr-42)"
 if [[ "$res_exp2" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   new_token="${BASH_REMATCH[1]}"
   old_ref="$(DEVLOOPS_CLAIM_TTL_SEC=1 bash "$CLAIM_SH" refresh pr-42 "$old_token")"
@@ -119,7 +130,118 @@ else
   fail "expired lock takeover failed (got: $res_exp2)"
 fi
 
-# 6. git-ref stub exits non-zero with 'not implemented'
+# 6. Heartbeat keeps a held claim alive past the TTL (second worker gets busy)
+res_hb1="$(DEVLOOPS_CLAIM_TTL_SEC=3 bash "$CLAIM_SH" claim hb-alive)"
+if [[ "$res_hb1" =~ ^ok\ ([a-f0-9]+)$ ]]; then
+  hb1_token="${BASH_REMATCH[1]}"
+  hb1_pid="$(cat "$CLAIMS_ROOT/hb-alive/heartbeat.pid" 2>/dev/null || true)"
+  sleep 5
+  res_hb2="$(DEVLOOPS_CLAIM_TTL_SEC=3 bash "$CLAIM_SH" claim hb-alive)"
+  hb1_state=dead
+  if [[ -n "$hb1_pid" ]] && kill -0 "$hb1_pid" 2>/dev/null; then
+    hb1_state=alive
+  fi
+  bash "$CLAIM_SH" release hb-alive "$hb1_token" >/dev/null
+  if [[ "$res_hb2" == "busy" && "$hb1_state" == "alive" ]]; then
+    pass "heartbeat keeps claim alive past TTL (second claim busy, heartbeat alive)"
+  else
+    fail "heartbeat alive (second=$res_hb2 heartbeat=$hb1_state)"
+  fi
+else
+  fail "heartbeat alive: initial claim failed (got: $res_hb1)"
+fi
+
+# 7. Release stops the heartbeat process and frees the claim
+res_hb3="$(DEVLOOPS_CLAIM_TTL_SEC=3 bash "$CLAIM_SH" claim hb-release)"
+if [[ "$res_hb3" =~ ^ok\ ([a-f0-9]+)$ ]]; then
+  hb3_token="${BASH_REMATCH[1]}"
+  hb3_pid="$(cat "$CLAIMS_ROOT/hb-release/heartbeat.pid" 2>/dev/null || true)"
+  res_hb4="$(bash "$CLAIM_SH" release hb-release "$hb3_token")"
+  hb3_dead=no
+  for _ in 1 2 3 4; do
+    if [[ -z "$hb3_pid" ]] || ! kill -0 "$hb3_pid" 2>/dev/null; then
+      hb3_dead=yes
+      break
+    fi
+    sleep 0.5
+  done
+  res_hb5="$(DEVLOOPS_CLAIM_TTL_SEC=3 DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0 bash "$CLAIM_SH" claim hb-release)"
+  if [[ "$res_hb4" == "ok" && "$hb3_dead" == "yes" && "$res_hb5" =~ ^ok\ ([a-f0-9]+)$ ]]; then
+    hb3_new="${BASH_REMATCH[1]}"
+    bash "$CLAIM_SH" release hb-release "$hb3_new" >/dev/null
+    pass "release stops the heartbeat process and frees the claim"
+  else
+    fail "release stops heartbeat (release=$res_hb4 heartbeat_dead=$hb3_dead reclaim=$res_hb5)"
+  fi
+else
+  fail "release stops heartbeat: initial claim failed (got: $res_hb3)"
+fi
+
+# 8. Heartbeat stops at the max lifetime ceiling; takeover works after TTL
+res_hb6="$(DEVLOOPS_CLAIM_TTL_SEC=2 DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=2 bash "$CLAIM_SH" claim hb-max)"
+if [[ "$res_hb6" =~ ^ok\ ([a-f0-9]+)$ ]]; then
+  hb6_token="${BASH_REMATCH[1]}"
+  hb6_pid="$(cat "$CLAIMS_ROOT/hb-max/heartbeat.pid" 2>/dev/null || true)"
+  sleep 6
+  hb6_dead=no
+  for _ in 1 2 3 4 5 6; do
+    if [[ -z "$hb6_pid" ]] || ! kill -0 "$hb6_pid" 2>/dev/null; then
+      hb6_dead=yes
+      break
+    fi
+    sleep 0.5
+  done
+  res_hb7="$(DEVLOOPS_CLAIM_TTL_SEC=2 DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0 bash "$CLAIM_SH" claim hb-max)"
+  if [[ "$hb6_dead" == "yes" && "$res_hb7" =~ ^ok\ ([a-f0-9]+)$ && "${BASH_REMATCH[1]}" != "$hb6_token" ]]; then
+    hb7_new="${BASH_REMATCH[1]}"
+    old_ref="$(bash "$CLAIM_SH" refresh hb-max "$hb6_token")"
+    bash "$CLAIM_SH" release hb-max "$hb7_new" >/dev/null
+    if [[ "$old_ref" == "lost" ]]; then
+      pass "heartbeat max lifetime ceiling stops it; takeover after TTL works"
+    else
+      fail "heartbeat max lifetime: old token still valid (old_ref=$old_ref)"
+    fi
+  else
+    fail "heartbeat max lifetime (dead=$hb6_dead takeover=$res_hb7)"
+  fi
+else
+  fail "heartbeat max lifetime: initial claim failed (got: $res_hb6)"
+fi
+
+# 9. Heartbeat stops when the watched process exits; takeover works after TTL.
+# The claim runs inside `bash -s`, which exits right after the claim completes,
+# so the watched ancestor dies while the test script keeps running.
+res_hb8="$(printf 'bash %q claim hb-watch\n' "$CLAIM_SH" | DEVLOOPS_CLAIM_TTL_SEC=2 bash -s)"
+if [[ "$res_hb8" =~ ^ok\ ([a-f0-9]+)$ ]]; then
+  hb8_token="${BASH_REMATCH[1]}"
+  hb8_pid="$(cat "$CLAIMS_ROOT/hb-watch/heartbeat.pid" 2>/dev/null || true)"
+  sleep 5
+  hb8_dead=no
+  for _ in 1 2 3 4 5 6; do
+    if [[ -z "$hb8_pid" ]] || ! kill -0 "$hb8_pid" 2>/dev/null; then
+      hb8_dead=yes
+      break
+    fi
+    sleep 0.5
+  done
+  res_hb9="$(DEVLOOPS_CLAIM_TTL_SEC=2 DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0 bash "$CLAIM_SH" claim hb-watch)"
+  if [[ "$hb8_dead" == "yes" && "$res_hb9" =~ ^ok\ ([a-f0-9]+)$ && "${BASH_REMATCH[1]}" != "$hb8_token" ]]; then
+    hb9_new="${BASH_REMATCH[1]}"
+    old_ref="$(bash "$CLAIM_SH" refresh hb-watch "$hb8_token")"
+    bash "$CLAIM_SH" release hb-watch "$hb9_new" >/dev/null
+    if [[ "$old_ref" == "lost" ]]; then
+      pass "heartbeat stops when the watched process exits; takeover after TTL works"
+    else
+      fail "heartbeat watch-exit: old token still valid (old_ref=$old_ref)"
+    fi
+  else
+    fail "heartbeat watch-exit (dead=$hb8_dead takeover=$res_hb9)"
+  fi
+else
+  fail "heartbeat watch-exit: claim via bash -s failed (got: $res_hb8)"
+fi
+
+# 10. git-ref stub exits non-zero with 'not implemented'
 printf 'claim: git-ref\n' > "$TMPDIR_TEST/repo/.devloops.yml"
 set +e
 stub_err="$(bash "$CLAIM_SH" claim issue-99 2>&1)"

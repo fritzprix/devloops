@@ -51,6 +51,67 @@ is_expired() {
   (( now - mtime > ttl_sec ))
 }
 
+# Resolve the PID the heartbeat should watch: walk up from the parent of the
+# claim process, skipping transient one-shot shells that invoke claim.sh (for
+# example `sh -c "bash claim.sh claim x"`), so the heartbeat watches the
+# enclosing agent/harness process instead of the short-lived wrapper. Prints
+# the PID, or nothing when no ancestor could be resolved (the heartbeat then
+# relies on the token check and the max lifetime ceiling alone). Bash and ps
+# only; no /proc, no setsid. Works on Linux, macOS and Windows Git Bash.
+resolve_watch_pid() {
+  local pid="$1" args i
+  for (( i = 0; i < 16; i++ )); do
+    if ! [[ "$pid" =~ ^[0-9]+$ ]] || (( pid <= 1 )); then
+      return 0
+    fi
+    args="$(ps -o args= -p "$pid" 2>/dev/null || ps -o command= -p "$pid" 2>/dev/null || true)"
+    if [[ "$args" == *"claim.sh"* ]]; then
+      pid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+      continue
+    fi
+    printf '%s\n' "$pid"
+    return 0
+  done
+  return 0
+}
+
+# Start a detached background heartbeat that keeps the claim fresh (lock dir
+# mtime) until the lock is released, the token disappears or changes, the
+# watched process dies, or the max lifetime ceiling is reached. stdin, stdout
+# and stderr are closed (/dev/null) so the caller never blocks. `max_sec <= 0`
+# disables the heartbeat entirely (no process is started, no pid file written).
+start_heartbeat() {
+  local lockdir="$1" token="$2" ttl_sec="$3" watch_pid="$4" max_sec="$5"
+  local interval=$(( ttl_sec / 3 ))
+  if (( interval < 1 )); then
+    interval=1
+  fi
+  if (( max_sec <= 0 )); then
+    return 0
+  fi
+  (
+    hb_start="$(date +%s)"
+    while :; do
+      hb_now="$(date +%s)"
+      if (( hb_now - hb_start >= max_sec )); then
+        exit 0
+      fi
+      if [[ ! -f "${lockdir}/token" ]]; then
+        exit 0
+      fi
+      if [[ "$(cat "${lockdir}/token" 2>/dev/null || true)" != "$token" ]]; then
+        exit 0
+      fi
+      if [[ -n "$watch_pid" ]] && ! kill -0 "$watch_pid" 2>/dev/null; then
+        exit 0
+      fi
+      touch -c "${lockdir}" 2>/dev/null || exit 0
+      sleep "$interval"
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "${lockdir}/heartbeat.pid"
+}
+
 validate_target() {
   local t="$1"
   [[ "$t" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && "$t" != *".."* ]] || die "invalid target: $t"
@@ -76,11 +137,15 @@ if [[ -n "${DEVLOOPS_CLAIM_TTL_SEC:-}" ]]; then
 elif [[ -n "${DEVLOOPS_CLAIM_TTL_MIN:-}" ]]; then
   ttl_sec=$(( DEVLOOPS_CLAIM_TTL_MIN * 60 ))
 else
-  ttl_min="$(read_config "claim_ttl_min" "60")"
+  ttl_min="$(read_config "claim_ttl_min" "15")"
   ttl_sec=$(( ttl_min * 60 ))
 fi
 
 [[ "$ttl_sec" =~ ^[0-9]+$ && "$ttl_sec" -gt 0 ]] || die "claim TTL must be a positive integer (got: $ttl_sec)"
+
+# Max lifetime of the background heartbeat, in seconds. 0 disables the heartbeat.
+hb_max_sec="${DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC:-7200}"
+[[ "$hb_max_sec" =~ ^[0-9]+$ ]] || die "DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC must be a non-negative integer (got: $hb_max_sec)"
 
 git_common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || die "not inside a git repository"
 git_common_dir="$(cd "$git_common_dir" && pwd)"
@@ -97,6 +162,9 @@ case "$subcmd" in
     if mkdir "$lockdir" 2>/dev/null; then
       token="$(gen_token)"
       printf '%s\n' "$token" > "${lockdir}/token"
+      claim_parent_pid="$PPID"
+      watch_pid="$(resolve_watch_pid "$claim_parent_pid" || true)"
+      start_heartbeat "$lockdir" "$token" "$ttl_sec" "$watch_pid" "$hb_max_sec"
       printf 'ok %s\n' "$token"
       exit 0
     fi
@@ -117,6 +185,9 @@ case "$subcmd" in
         if mkdir "$lockdir" 2>/dev/null; then
           token="$(gen_token)"
           printf '%s\n' "$token" > "${lockdir}/token"
+          claim_parent_pid="$PPID"
+          watch_pid="$(resolve_watch_pid "$claim_parent_pid" || true)"
+          start_heartbeat "$lockdir" "$token" "$ttl_sec" "$watch_pid" "$hb_max_sec"
           printf 'ok %s\n' "$token"
           exit 0
         fi
@@ -154,6 +225,12 @@ case "$subcmd" in
     if [[ -d "$lockdir" && -f "${lockdir}/token" ]]; then
       current="$(cat "${lockdir}/token" 2>/dev/null || true)"
       if [[ "$current" == "$token" ]]; then
+        if [[ -f "${lockdir}/heartbeat.pid" ]]; then
+          hb_pid="$(cat "${lockdir}/heartbeat.pid" 2>/dev/null || true)"
+          if [[ "$hb_pid" =~ ^[0-9]+$ ]]; then
+            kill "$hb_pid" 2>/dev/null || true
+          fi
+        fi
         gone="${claims_root}/.${target}.rel.$$.${RANDOM}"
         if mv "$lockdir" "$gone" 2>/dev/null; then
           rm -rf "$gone"

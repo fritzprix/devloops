@@ -21,7 +21,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 - **No own PR**: any worker may claim and fix any target PR.
 - **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
 - **Valid verdict**: most recent comment, written by `gatekeeper_user` (check `author` in `comment_list`), whose first line matches `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` where `<sha>` equals the PR's current `head_sha` and `<hash>` equals the current body hash. Get the body hash with `body_hash` on the `get_pr` output; a verdict is valid only when both head and body hash match.
-- **Claim lifecycle**: `claim <target>` returns `ok <token>` or `busy` (skip if `busy`). Call `refresh <target> <token>` at each step. If `refresh` returns `lost`, stop immediately and do not push. Call `release <target> <token>` when finished.
+- **Claim lifecycle**: `claim <target>` returns `ok <token>` or `busy` (skip if `busy`). The claim renews its lease automatically: a background heartbeat keeps it alive until `release <target> <token>`, or until the host process that claimed it exits (the claim then expires after the TTL and another worker may take over). Call `release <target> <token>` when finished.
 - Always push PR branches with an explicit lease: `git push --force-with-lease=refs/heads/<branch>:<expected remote sha, empty if the branch must not exist yet> origin HEAD:refs/heads/<branch>`. Read the expected sha with `git ls-remote origin refs/heads/<branch>` after a `git fetch`. A bare `--force-with-lease` is not safe here, because another local worker's `git fetch` moves the shared `origin/<branch>` ref.
 - **Valid verdict marker**: the marker must be the first line of the comment. A marker that is quoted, indented, inside a code fence or written by another author is ignored.
 
@@ -30,14 +30,14 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 1. **PR with valid verdict `changes`**:
    - Find a target PR whose valid verdict has `result=changes`.
    - `claim pr-<N>`. Checkout its branch in a `git worktree`.
-   - Fix all findings, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set), `refresh pr-<N> <token>`.
+   - Fix all findings, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set).
    - For an Evidence or Tests finding: take the body from `get_pr`, fix the section, write it to a temp file, and call `update_pr <pr> <body-file>`. The new body changes the body hash, so the old verdict is no longer valid and the gatekeeper reviews again.
    - Push (explicit lease), add a summary comment (`comment_add`), `release pr-<N> <token>`.
 
 2. **PR with failing CI or merge conflict**:
    - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `get_pr` has `mergeable: false` (skip `mergeable: null`).
    - `claim pr-<N>`. Checkout in a `git worktree`.
-   - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`, `refresh pr-<N> <token>`.
+   - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`.
    - **CI must exist**: if `ci_status` is `none`, read the workflow files at the PR head yourself. If no workflow runs `test_cmd` on pull requests to `<base>`, add a minimal CI workflow for the forge that runs `test_cmd`, or add the `pull_request` trigger to an existing workflow. If a workflow should run on these pull requests, do nothing and skip this PR this tick (checks are not created yet).
    - Push (explicit lease), `release pr-<N> <token>`.
 
@@ -46,7 +46,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Filter out issues with `blocked:human`, an existing open PR, or a merged PR whose head is `devloops/issue-<N>` (check `list_prs <base> merged`).
    - `claim issue-<N>`, then `git fetch origin`. Check again with `list_prs <base> all`: if an open PR from `devloops/issue-<N>` exists, skip it (the PR flow handles it); if a merged PR exists, skip it. Otherwise continue. If you skip, `release` and stop.
    - Always start fresh: create a detached `git worktree` at `origin/<base>`, then `git switch -c devloops/issue-<N>` in it. If a local branch of that name already exists from a crashed run, delete it first (`git branch -D`). Do not resume an old remote `devloops/issue-<N>` branch; the push below overwrites it.
-   - Read relevant code, implement the fix, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set), `refresh issue-<N> <token>`.
+   - Read relevant code, implement the fix, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set).
    - **CI must exist**: read the workflow files yourself. If none runs `test_cmd` on pull requests to `<base>`, add a minimal one that runs `test_cmd` (or add the `pull_request` trigger to an existing workflow), in this same PR.
    - Push with the explicit lease `--force-with-lease=refs/heads/devloops/issue-<N>:<current remote sha, or empty if none>` to `HEAD:refs/heads/devloops/issue-<N>`. This overwrites an existing remote `devloops/issue-<N>` (for example from a crashed run or a PR closed without merge).
    - `create_pr` into `<base>` with body containing:
