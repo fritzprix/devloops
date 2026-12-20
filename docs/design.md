@@ -11,8 +11,8 @@ skills/
 ```
 `forge` is also a skill folder, so `npx skills add` installs it together with the loop skills. The claim script (`claim.sh`) is in `worker-loop` (only the worker uses it).
 
-## Forge adapter (11 operations, subcommand call + stdout JSON)
-list_issues(label) - list_prs(base, [open|merged|closed|all]) - get_pr(head sha, base, draft, mergeable, body, labels) - create_pr(base, head, title, body) - update_pr(pr, body-file) - label_add(target, label) - label_remove(target, label) - comment_add(target, body) - comment_list(target -> id, author login, body, created_at) - ci_status(sha) -> pass|fail|pending|none, raw facts only (pending = checks or statuses exist and some are still running; none = no checks and no statuses at all; not a pass). Scripts do not read workflow files; the gatekeeper and worker decide from the workflow files at the PR head. - merge(pr, expect_head) - exit 0 merged, 3 head moved (not an error, next tick), 1 other failure
+## Forge adapter (12 operations, subcommand call + stdout JSON)
+list_issues(label) - list_prs(base, [open|merged|closed|all]) - get_pr(head sha, base, draft, mergeable, body, labels) - create_pr(base, head, title, body) - update_pr(pr, body-file) - ensure_labels() idempotent install setup for the four devloops labels - label_add(target, label) - label_remove(target, label) - comment_add(target, body) - comment_list(target -> id, author login, body, created_at) - ci_status(sha) -> pass|fail|pending|none, raw facts only (pending = checks or statuses exist and some are still running; none = no checks and no statuses at all; not a pass). Scripts do not read workflow files; the gatekeeper and worker decide from the workflow files at the PR head. - merge(pr, expect_head) - exit 0 merged, 3 head moved (not an error, next tick), 1 other failure
 Read the diff locally in a worktree with `git diff base...head`. Comments are append-only (no delete). Forgejo implements the same operations (phase 1 is a stub).
 
 ## Configuration `.devloops.yml`

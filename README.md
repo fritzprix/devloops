@@ -5,33 +5,33 @@ All state lives in the forge (labels, comments, PRs) and a lightweight claim loc
 
 ## Install
 
-Prerequisites: Node.js (`npx`), `git`, `jq`, and the GitHub CLI (`gh`) logged in with the `workflow` scope (`gh auth login`, then `gh auth refresh -s workflow`).
+Prerequisites: Node.js (`npx`), **bash**, `git`, `jq`, and the **forge CLI** for your adapter (see `skills/forge/SKILL.md`; default `github` uses `gh` logged in with the `workflow` scope: `gh auth login`, then `gh auth refresh -s workflow`). On **Windows**, run `.sh` scripts via Git Bash (`C:\Program Files\Git\bin\bash.exe`), not the System32 WSL `bash` stub; for `jq` without admin, see `skills/forge/SKILL.md`.
 
 ### For humans
 
 ```bash
-npx skills add fritzprix/devloops --all
+npx skills add fritzprix/devloops --skill '*' -y
+bash .agents/skills/forge/github.sh ensure_labels
 ```
 
-This installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`) into your agent's skill directory (`.agents/skills/`, plus agent-specific dirs such as `.claude/skills/`) and records them in `skills-lock.json`. The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. Verify with `npx skills list`.
+The first command installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`) under `.agents/skills/` and records them in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
 
 ### Agent instruction (copy-paste)
 
-Paste the block below into any agent that can run shell commands (Claude Code, Codex CLI, LibrAgent, ...), with its working directory set to the workspace where the skills should be installed:
+Paste the block below into any agent that can run shell commands (Claude Code, Codex CLI, LibrAgent, ...), with its working directory set to the **target repository** workspace (the repo where devloops should run, not necessarily the devloops repo itself):
 
 ```text
 Install the devloops skills for me in the current workspace.
 
-1. Check prerequisites and fix anything missing: Node.js/npx (install Node.js if absent), git, jq, and GitHub CLI (gh). For gh, run `gh auth status`; if it is not logged in or lacks the `workflow` scope, run `gh auth login` and then `gh auth refresh -s workflow` - these may open a browser, so tell me when you need me to complete one.
-2. Run: npx skills add fritzprix/devloops --all
-3. If step 2 fails with SKILLS_PROMPT_REQUIRES_TTY or "Installation cancelled", rerun it as: npx skills add fritzprix/devloops --skill '*' --agent '*' --yes
-4. Verify with `npx skills list`: forge, worker-loop and gatekeeper-loop must all be listed.
-5. Report where the skills were installed and the result of each check. Do not start any loop yet.
+1. Ensure Node.js/npx is available (install Node.js if missing). Run: npx skills add fritzprix/devloops --skill '*' -y. If that fails with SKILLS_PROMPT_REQUIRES_TTY or "Installation cancelled", rerun: npx skills add fritzprix/devloops --skill '*' -y --copy
+2. Read `forge` from `.devloops.yml` (default `github`). Install or fix remaining prerequisites (`bash`, `git`, `jq`, forge CLI) per `.agents/skills/forge/SKILL.md` (for `github`, run `gh auth status` and fix login or missing `workflow` scope; on Windows, run `.sh` scripts via Git Bash).
+3. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all four labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested.
+4. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop). Report install paths and each check; do not start any loop yet.
 ```
 
 ## Skills
 
-- `skills/forge`: Shared forge adapter with 11 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/forge`: Shared forge adapter with 12 JSON subcommands (`github.sh` via `gh`, `forgejo.sh` stub).
 - `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 
@@ -55,6 +55,8 @@ Install the devloops skills for me in the current workspace.
 - `approved`: Added by a human to mark an issue ready for workers.
 - `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).
 - `gatekeeper:approved` / `gatekeeper:changes-requested`: Display-only verdict labels synced by the gatekeeper when posting a verdict (the verdict comment marker remains the single source of truth).
+
+Create them on a new repo with `bash .agents/skills/forge/<forge>.sh ensure_labels` (see Install).
 
 ## Notes
 

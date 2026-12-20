@@ -4,7 +4,7 @@ forge: github          # github | forgejo (forgejo is a stub in phase 1)
 claim: local           # local | git-ref (git-ref is a stub in phase 1)
 mode: high             # high (human merges) | low (gatekeeper merges approved PRs)
 
-test_cmd: "bash tests/claim_test.sh"   # command run by worker and gatekeeper in their worktree
+test_cmd: "bash tests/claim_test.sh && bash tests/ensure_labels_test.sh"   # command run by worker and gatekeeper in their worktree
 coverage_cmd: ""       # optional; omit or leave empty to skip coverage check
 coverage_min: 80       # minimum coverage percentage when coverage_cmd is set
 

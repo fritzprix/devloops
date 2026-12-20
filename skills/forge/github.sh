@@ -179,6 +179,22 @@ case "$subcmd" in
     jq -n --argjson target "$target" --arg label "$label" '{ok: true, target: $target, label: $label}'
     ;;
 
+  ensure_labels)
+    [[ $# -eq 0 ]] || die "usage: github.sh ensure_labels"
+    # Idempotent: create or update the four labels devloops uses (see README / design.md).
+    devloops_labels=(
+      approved
+      blocked:human
+      gatekeeper:approved
+      gatekeeper:changes-requested
+    )
+    for label in "${devloops_labels[@]}"; do
+      gh label create "$label" --repo "$REPO" --force >/dev/null
+    done
+    jq -n --argjson labels "$(printf '%s\n' "${devloops_labels[@]}" | jq -R . | jq -s 'sort')" \
+      '{ok: true, labels: $labels}'
+    ;;
+
   label_remove)
     [[ $# -eq 2 ]] || die "usage: github.sh label_remove <target> <label>"
     target="$1"

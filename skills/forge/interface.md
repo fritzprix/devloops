@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 11 subcommands.
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 12 subcommands.
 
 ## Conventions
 
@@ -84,6 +84,17 @@ Output:
 ```json
 {"ok": true, "pr": 12}
 ```
+
+### `ensure_labels`
+Creates the four devloops labels on the repository if they do not exist, or updates them idempotently if they do. Run once during install so humans can pick `approved` in the forge UI and `label_add` succeeds on a fresh repo.
+
+Labels: `approved`, `blocked:human`, `gatekeeper:approved`, `gatekeeper:changes-requested`.
+
+Output:
+```json
+{"ok": true, "labels": ["approved", "blocked:human", "gatekeeper:approved", "gatekeeper:changes-requested"]}
+```
+The `labels` array is sorted by name.
 
 ### `label_add <target> <label>`
 Adds `<label>` to issue or PR number `<target>`.
