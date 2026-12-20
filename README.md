@@ -33,6 +33,8 @@ Install the devloops skills for me in the current workspace.
 
 To refresh the skills in a target repository, re-run `npx skills add fritzprix/devloops --skill '*' -y` from the repository root (the same command as install; it updates the installed copies under `.agents/skills/` and `skills-lock.json`). The `worker-loop` and `gatekeeper-loop` skills run this at the start of each tick unless the current repository is devloops itself.
 
+For a repository that dogfoods devloops from a local checkout, the tick-start auto-sync skips the repository itself: after pulling upstream changes, re-sync with `npx skills add . --skill '*' -y` from the repository root (reinstalls `.agents/skills/` from the local `skills/` directory). `npx skills update` does not refresh a `"source": "."` lock — it reports "No project skills to update" — so re-adding from the local checkout is the command that works.
+
 ## Skills
 
 - `skills/forge`: Shared forge adapter with 12 remote forge operations + 1 local helper (body_hash) (`github.sh` via `gh`, `forgejo.sh` stub).
