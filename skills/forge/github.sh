@@ -99,12 +99,39 @@ case "$subcmd" in
     # only (total_blocked_by counts open and closed together). --paginate + --jq '.[]'
     # flattens pages into one stream that jq -s slurps back (same pattern as comment_list).
     # REST /issues also lists pull requests, so drop them here.
+    #
+    # `blocked` combines two signals: the native blocked-by link (above), and open issue
+    # numbers referenced on `Blocked-by:` / `Blocked by:` lines in the issue body. The
+    # body form keeps dependency ordering working on forges without a native dependency
+    # API and for dependencies declared in the body. Body references resolve against all
+    # open non-PR issues in the repository (not only issues carrying <label>), so an
+    # unapproved open blocker still blocks; closed blockers (native or body) do not.
     encoded_label="$(jq -rn --arg l "$label" '$l | @uri')"
-    gh api --paginate "repos/$REPO/issues?state=open&labels=$encoded_label&per_page=100" --jq '.[]' \
+    listed="$(gh api --paginate "repos/$REPO/issues?state=open&labels=$encoded_label&per_page=100" --jq '.[]' \
       | jq -s '[.[] | select(.pull_request == null)
           | {number, title, body, labels: [.labels[].name],
-             blocked: ((.issue_dependencies_summary.blocked_by // 0) > 0)}]
-          | sort_by(.number)'
+             native_blocked: ((.issue_dependencies_summary.blocked_by // 0) > 0),
+             body_refs: (. as $it
+                          | [((.body // "")
+                              | split("\n")[]
+                              | select(test("^[[:space:]]*([-*][[:space:]]+)?blocked[- ]by[[:space:]]*:"; "i"))
+                              | scan("#[0-9]+")
+                              | ltrimstr("#")
+                              | tonumber)]
+                          | map(select(. != $it.number))
+                          | unique)}]')"
+    # Resolve body references only when needed: if no non-natively-blocked issue has any
+    # `Blocked-by:` #N reference, the extra open-issues call is skipped.
+    pending_refs="$(jq '[.[] | select(.native_blocked | not) | .body_refs[]] | unique' <<<"$listed")"
+    open_issues="[]"
+    if [[ "$(jq 'length' <<<"$pending_refs")" -gt 0 ]]; then
+      open_issues="$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[]' \
+        | jq -s '[.[] | select(.pull_request == null) | .number] | unique')"
+    fi
+    jq --argjson open "$open_issues" \
+      '[.[] | {number, title, body, labels,
+               blocked: (.native_blocked or (.body_refs | any(. as $r | $open | index($r))))}]
+       | sort_by(.number)' <<<"$listed"
     ;;
 
   list_prs)

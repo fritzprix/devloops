@@ -58,7 +58,7 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 
 ## Labels
 
-- `approved`: Added by a human to mark an issue ready for workers. When adding it, also check that any forge `blocked-by` links are set on the issue.
+- `approved`: Added by a human to mark an issue ready for workers. When adding it, also check that any forge `blocked-by` links are set on the issue. `list_issues` treats an issue as blocked when it has an open native `blocked-by` link or an open `#<N>` on a `Blocked-by: #N` line in the issue body, so dependencies can also be declared in the body (works on forges without a native dependency API).
 - `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).
 - `gatekeeper:approved` / `gatekeeper:changes-requested`: Display-only verdict labels synced by the gatekeeper when posting a verdict (the verdict comment marker remains the single source of truth).
 

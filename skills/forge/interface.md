@@ -20,7 +20,7 @@ Output:
   {"number": 1, "title": "Fix bug", "body": "...", "labels": ["approved"], "blocked": false}
 ]
 ```
-`blocked` is `true` when the issue has at least one open blocking dependency (blocked-by link) in the forge, `false` otherwise. Dependencies that are already closed do not make `blocked` true.
+`blocked` is `true` when the issue has at least one open native blocking dependency (blocked-by link) in the forge, or at least one open issue `#<N>` listed on a `Blocked-by:` (or `Blocked by:`) line in its body, `false` otherwise. Closed blockers (native or `#<N>` references) do not make `blocked` true. Body `#<N>` references are checked against all open issues in the repository, not only issues carrying `<label>`, so an unapproved open blocker still blocks.
 
 ### `list_prs <base> [open|merged|closed|all]`
 Lists PRs targeting branch `<base>`, oldest first (ascending `number`). The optional second argument selects the state; the default is `open`. `closed` includes merged PRs and PRs closed without merge; use the `state` field to tell them apart. Use `merged` to find an issue whose `devloops/issue-<N>` PR is already merged.
