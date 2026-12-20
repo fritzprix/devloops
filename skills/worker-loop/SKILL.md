@@ -36,7 +36,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Push (explicit lease), add a summary comment (`comment_add`), `release pr-<N> <token>`.
 
 2. **PR with failing CI or merge conflict**:
-   - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `get_pr` has `mergeable: false` (skip `mergeable: null`).
+   - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `git merge-tree --write-tree origin/<base> <head_sha>` exits non-zero (the PR has a merge conflict).
    - `claim pr-<N>`. Checkout in a `git worktree`.
    - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`.
    - **CI must exist**: if `ci_status` is `none`, read the workflow files at the PR head yourself. If no workflow runs `test_cmd` on pull requests to `<base>`, add a minimal CI workflow for the forge that runs `test_cmd`, or add the `pull_request` trigger to an existing workflow. If a workflow should run on these pull requests, do nothing and skip this PR this tick (checks are not created yet).
