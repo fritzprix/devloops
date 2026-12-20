@@ -12,14 +12,15 @@ Every forge script (`github.sh`, `forgejo.sh`) implements the same 12 subcommand
 ## Subcommands
 
 ### `list_issues <label>`
-Lists open issues carrying `<label>`, oldest first (ascending `number`).
+Lists open issues carrying `<label>`, oldest first (ascending `number`). Pull requests are not listed.
 
 Output:
 ```json
 [
-  {"number": 1, "title": "Fix bug", "body": "...", "labels": ["approved"]}
+  {"number": 1, "title": "Fix bug", "body": "...", "labels": ["approved"], "blocked": false}
 ]
 ```
+`blocked` is `true` when the issue has at least one open blocking dependency (blocked-by link) in the forge, `false` otherwise. Dependencies that are already closed do not make `blocked` true.
 
 ### `list_prs <base> [open|merged|closed|all]`
 Lists PRs targeting branch `<base>`, oldest first (ascending `number`). The optional second argument selects the state; the default is `open`. `closed` includes merged PRs and PRs closed without merge; use the `state` field to tell them apart. Use `merged` to find an issue whose `devloops/issue-<N>` PR is already merged.

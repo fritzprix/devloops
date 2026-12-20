@@ -97,7 +97,7 @@ jobs:
         run: |
           set -eu
           out="$(bash skills/forge/github.sh list_issues approved)"
-          jq -e 'type == "array" and all(.[]; has("number") and has("title") and has("labels"))' \
+          jq -e 'type == "array" and all(.[]; has("number") and has("title") and has("labels") and has("blocked"))' \
             <<<"$out" >/dev/null
           printf 'list_issues approved -> %s issue(s)\n' "$(jq 'length' <<<"$out")"
 
