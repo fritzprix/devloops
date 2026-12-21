@@ -51,8 +51,9 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - Read relevant code, implement the fix, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set).
    - **CI must exist**: read the workflow files yourself. If none runs `test_cmd` on pull requests to `<base>`, add a minimal one that runs `test_cmd` (or add the `pull_request` trigger to an existing workflow), in this same PR.
    - Push with the explicit lease `--force-with-lease=refs/heads/devloops/issue-<N>:<current remote sha, or empty if none>` to `HEAD:refs/heads/devloops/issue-<N>`. This overwrites an existing remote `devloops/issue-<N>` (for example from a crashed run or a PR closed without merge).
-   - `create_pr` into `<base>` with body containing:
+   - Write the PR body to a temp file containing:
      - `Closes #<N>`
      - `## Evidence` (`file:line` references you read)
      - `## Tests` (`test_cmd` and its output)
+   - `create_pr` into `<base>` with that file as `<body-file>` (as with `update_pr`, a path; the file's contents become the PR body; never pass the body text itself).
    - `release issue-<N> <token>`.

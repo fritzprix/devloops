@@ -70,8 +70,8 @@ Output:
 "3f9c1a7b2e4d"
 ```
 
-### `create_pr <base> <head> <title> <body>`
-Creates a PR from `<head>` into `<base>`.
+### `create_pr <base> <head> <title> <body-file>`
+Creates a PR from `<head>` into `<base>`. The PR body is the contents of the file `<body-file>` (a path; no shell quoting limits), as `update_pr` does.
 
 Output:
 ```json

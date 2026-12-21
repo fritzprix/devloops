@@ -183,12 +183,13 @@ case "$subcmd" in
     ;;
 
   create_pr)
-    [[ $# -eq 4 ]] || die "usage: github.sh create_pr <base> <head> <title> <body>"
+    [[ $# -eq 4 ]] || die "usage: github.sh create_pr <base> <head> <title> <body-file>"
     base="$1"
     head="$2"
     title="$3"
-    body="$4"
-    url="$(gh pr create --repo "$REPO" --base "$base" --head "$head" --title "$title" --body "$body")"
+    body_file="$4"
+    [[ -f "$body_file" && -r "$body_file" ]] || die "body file not readable: $body_file"
+    url="$(gh pr create --repo "$REPO" --base "$base" --head "$head" --title "$title" --body-file "$body_file")"
     number="${url##*/}"
     [[ "$number" =~ ^[0-9]+$ ]] || die "unexpected pr url from gh: $url"
     jq -n --arg url "$url" --argjson number "$number" '{number: $number, url: $url}'
