@@ -40,7 +40,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
    - `claim pr-<N>`. Checkout in a `git worktree`.
    - Fix CI failure or rebase onto `origin/<base>` for conflicts, run `test_cmd`.
    - **Evidence & Tests**: the fix or rebase moves `HEAD`, so the PR body's `## Evidence` (`file:line` references) and `## Tests` (`test_cmd` output) can go stale for the gatekeeper's checks. Take the body from `get_pr`, update both sections for the new `HEAD` and the `test_cmd` run, write it to a temp file, and call `update_pr <pr> <body-file>` before finishing the tick.
-   - **CI must exist**: if `ci_status` is `none`, read the workflow files at the PR head yourself. If no workflow runs `test_cmd` on pull requests to `<base>`, add a minimal CI workflow for the forge that runs `test_cmd`, or add the `pull_request` trigger to an existing workflow. If a workflow should run on these pull requests, do nothing and skip this PR this tick (checks are not created yet).
+   - **CI must exist**: if `ci_status` is `none`, read the workflow files at the PR head yourself. If no workflow runs `test_cmd` on pull requests to `<base>`, add a minimal CI workflow for the forge that runs `test_cmd`, or add the `pull_request` trigger to an existing workflow. If a workflow should run on these pull requests, do nothing and skip this PR this tick (checks are not created yet). If `git merge-tree --write-tree origin/<base> <head_sha>` exits non-zero (the PR has a merge conflict), do not skip the PR; rebase it and push.
    - Push (explicit lease), `release pr-<N> <token>`.
 
 3. **New approved issue**:
