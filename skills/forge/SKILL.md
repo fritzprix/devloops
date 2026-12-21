@@ -33,7 +33,7 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `list_issues <label>`
 - `list_prs <base> [open|merged|closed|all]`
 - `get_pr <pr>`
-- `create_pr <base> <head> <title> <body>`
+- `create_pr <base> <head> <title> <body-file>`
 - `update_pr <pr> <body-file>`
 - `body_hash <get_pr-json-file|->` (local helper, no network)
 - `ensure_labels` (install/setup; idempotent)
