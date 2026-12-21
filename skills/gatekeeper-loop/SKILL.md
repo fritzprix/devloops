@@ -18,15 +18,21 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
 
 ## Tick
 
-1. **Merge (`low` mode only)**:
+1. **Duplicate or superseded escalation (every tick, every target PR)**:
+   - This step runs for every target PR every tick. It does not depend on the PR lacking a valid verdict, and it is not skipped when `ci_status` is `none`.
+   - Use `list_prs <base> open` and `list_prs <base> merged` to find the other PR.
+   - If a target PR duplicates, or is superseded by, another open or already-merged PR, and a routine rebase cannot resolve it, add `blocked:human` (`label_add <pr> blocked:human`), remove `gatekeeper:approved` if it is present (`label_remove <pr> gatekeeper:approved`), and post one short comment (`comment_add <pr>`; the comment must not start with a verdict marker) that names the other PR, describes the overlap, and asks the owner whether to close or reconcile this PR.
+   - Never close the PR or the linked issue; the owner decides. A PR with `blocked:human` is no longer a target PR, so the steps below skip it.
+
+2. **Merge (`low` mode only)**:
    - **Blocked-by hold**: before merging a PR, extract the linked issue number `<N>` from its branch `devloops/issue-<N>` and check `<N>`'s `blocked` field in the `list_issues approved` output. If `blocked: true` (a confirmed open forge blocked-by dependency), skip merging this PR this tick: do not merge, do not add `blocked:human`, do not post a verdict. If `<N>` is not in the output, there is no confirmed open blocked-by; proceed normally.
    - Take the oldest target PR with valid (current head and current body hash) verdict `result=approve`, `ci_status(head_sha)` = `pass`, and `mergeable: true`, and call `merge <pr> <head_sha>` (the script applies `merge_method`). Merge at most one PR per tick: the base branch moved, so other PRs need a fresh `mergeable` and CI result on the next tick.
    - Exit status `3` means the head moved: do nothing, the next tick handles it.
    - Any other failure (exit `1`): `comment_add <pr>` with the failure reason (stderr; the comment must not start with a verdict marker), then `label_add <pr> blocked:human`. Do not retry with another merge method.
    - In `high` mode, humans merge; skip this step.
 
-2. **Review every target PR without a valid verdict (current `head_sha` and current body hash)**:
-   - Iterate oldest first over all target PRs that do not have a valid verdict for their current `head_sha` and body hash (new PRs or PRs updated since the last verdict). For each such PR, run steps 2–4 below (skipping a PR does not stop the tick; continue to the next PR):
+3. **Review every target PR without a valid verdict (current `head_sha` and current body hash)**:
+   - Iterate oldest first over all target PRs that do not have a valid verdict for their current `head_sha` and body hash (new PRs or PRs updated since the last verdict). For each such PR, run steps 3–5 below (skipping a PR does not stop the tick; continue to the next PR):
    - Read `get_pr <pr>` (body) and `comment_list <pr>`; find the most recent previous verdict comment (may be for an older `head_sha`).
    - Read `head_sha` once. Create a detached temporary worktree at exactly that sha (`git worktree add --detach <dir> <head_sha>`, remove it when done); `<dir>` must be a temporary directory outside the repository workspace (for example under the OS temp directory) and must be accessed by its absolute path, never inside the repository or an agent-internal directory. Put this same `head_sha`, and the body hash of the `get_pr` output, in the verdict marker. Never review one commit and stamp another.
    - **Evidence & Tests**: open and verify every `file:line` in `## Evidence`, and check that `## Tests` is present. Missing or inaccurate Evidence/Tests is a finding.
@@ -35,7 +41,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - **Diff review**: inspect `git diff origin/<base>...HEAD`. Record a finding with `path:line` for each defect.
    - If there are any findings, `result=changes`; otherwise `result=approve`.
 
-3. **Finding tracking & verdict comment**:
+4. **Finding tracking & verdict comment**:
    - Compare current findings against the previous verdict comment body first.
    - Reuse the prior ID for each still-unresolved finding and increment its count (`count + 1`).
    - Drop resolved findings.
@@ -47,5 +53,5 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
      - If `result=approve`: `label_add <pr> gatekeeper:approved` and `label_remove <pr> gatekeeper:changes-requested`.
      - If `result=changes`: `label_add <pr> gatekeeper:changes-requested` and `label_remove <pr> gatekeeper:approved`.
 
-4. **Stuck check (both `high` and `low` modes)**:
+5. **Stuck check (both `high` and `low` modes)**:
    - If any finding's count is `>= stuck_rounds`, call `label_add <pr> blocked:human`.
