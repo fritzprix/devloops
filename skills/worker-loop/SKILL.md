@@ -15,7 +15,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 - Use `claim.sh` in this skill's directory for locking (`claim`, `refresh`, `release`).
 - `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
 - Run `git fetch origin` before any worktree or branch operation, so `origin/*` refs are current.
-- Do all code edits in a temporary detached `git worktree` (`git worktree add --detach <dir> <start>`); remove it when done. Detached worktrees do not collide with a branch that another worktree has checked out.
+- Do all code edits in a temporary detached `git worktree` (`git worktree add --detach <dir> <start>`); remove it when done. `<dir>` must be a temporary directory outside the repository workspace (for example under the OS temp directory) and must be accessed by its absolute path, never inside the repository or an agent-internal directory. Detached worktrees do not collide with a branch that another worktree has checked out.
 
 ## Rules
 
