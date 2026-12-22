@@ -1,11 +1,19 @@
 ---
 name: gatekeeper-loop
-description: 'Runs one devloops gatekeeper tick: reviews devloops PRs with finding tracking, marks stuck PRs blocked:human, and merges approved PRs in low mode.'
+description: 'Runs devloops gatekeeper ticks: reviews devloops PRs with finding tracking, marks stuck PRs blocked:human, and merges approved PRs in low mode. Invoke as gatekeeper-loop (one tick now), gatekeeper-loop <interval> (for example gatekeeper-loop 10m; registers a recurring schedule first, then one tick), or gatekeeper-loop stop (cancels the recurring schedule).'
 ---
 
 # gatekeeper-loop
 
 Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill script; never uses native PR review APIs and never deletes comments.
+
+## Commands
+
+- `gatekeeper-loop` (no interval): run one tick now and exit.
+- `gatekeeper-loop <interval>` (for example `gatekeeper-loop 10m`): before starting the tick, check if a recurring schedule for `gatekeeper-loop` in this repository already exists in the host agent's scheduler. If none exists, create one that runs every `<interval>`. Then run one tick now.
+- `gatekeeper-loop stop`: stop or remove the recurring `gatekeeper-loop` schedule for this repository; do not kill a tick that is already running.
+- Schedule prompt rule: when creating the recurring schedule, set its prompt to invoke the `gatekeeper-loop` skill for one tick (read `SKILL.md` and follow every tick step in order). Do not paraphrase or omit tick steps in the scheduled prompt.
+- If the host agent has no recurring scheduler tool, say so clearly and still run one tick now.
 
 ## Setup
 

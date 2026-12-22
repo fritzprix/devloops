@@ -42,6 +42,8 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 - `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 
+Invoking a loop skill with an interval (for example `worker-loop 10m` or `gatekeeper-loop 10m`) registers a recurring schedule in the host agent's scheduler first and then runs one tick; calling it without an interval runs a single tick; `worker-loop stop` or `gatekeeper-loop stop` cancels the recurring schedule.
+
 ## Configuration (`.devloops.yml`)
 
 | Field | Default | Description |
