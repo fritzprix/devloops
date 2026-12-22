@@ -20,7 +20,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
 - **Sync skills**: unless the current repository is devloops itself (a `skills/worker-loop/SKILL.md` file exists at the repository root), run `npx skills add fritzprix/devloops --skill '*' -y`. If the command fails (for example offline), warn and continue with the installed copy. If this `SKILL.md` changed, re-read it before running the tick.
 - Read `.devloops.yml`: `forge` (default `github`), `mode` (`high`|`low`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `stuck_rounds` (default `10`), `merge_method` (default `merge`), `gatekeeper_user` (empty = the forge account you run as; GitHub: `gh api user --jq .login`).
 - `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
-- **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
+- **Target PR**: open, non-draft, `base` = CWD branch, no `blocked:human` label.
 - **Valid verdict**: most recent comment, written by `gatekeeper_user` (check `author` in `comment_list`), whose first line is a `<!-- devloops:verdict ... -->` marker with `head=<sha>` equal to the PR's current `head_sha` and `body=<hash>` equal to the current body hash (`body_hash` on the `get_pr` output). If either differs, there is no valid verdict, so review again. A marker that is quoted, indented, inside a code fence or written by another author is ignored. Always put the marker on the first line of your own verdict comments.
 - Run `git fetch origin` before any diff or worktree operation.
 
@@ -33,7 +33,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - Never close the PR or the linked issue; the owner decides. A PR with `blocked:human` is no longer a target PR, so the steps below skip it.
 
 2. **Merge (`low` mode only)**:
-   - **Blocked-by hold**: before merging a PR, extract the linked issue number `<N>` from its branch `devloops/issue-<N>` and check `<N>`'s `blocked` field in the `list_issues approved` output. If `blocked: true` (a confirmed open forge blocked-by dependency), skip merging this PR this tick: do not merge, do not add `blocked:human`, do not post a verdict. If `<N>` is not in the output, there is no confirmed open blocked-by; proceed normally.
+   - **Blocked-by hold**: before merging a PR, get the linked issue number `<N>` from `Closes #<N>` in the PR body (or from the branch `devloops/issue-<N>` if present) and check `<N>`'s `blocked` field in the `list_issues approved` output. If `blocked: true` (a confirmed open forge blocked-by dependency), skip merging this PR this tick: do not merge, do not add `blocked:human`, do not post a verdict. If `<N>` is not in the output, there is no confirmed open blocked-by; proceed normally. If the PR has no linked issue, proceed normally.
    - Take the oldest target PR with valid (current head and current body hash) verdict `result=approve`, `ci_status(head_sha)` = `pass`, and `mergeable: true`, and call `merge <pr> <head_sha>` (the script applies `merge_method`). Merge at most one PR per tick: the base branch moved, so other PRs need a fresh `mergeable` and CI result on the next tick.
    - Exit status `3` means the head moved: do nothing, the next tick handles it.
    - Any other failure (exit `1`): `comment_add <pr>` with the failure reason (stderr; the comment must not start with a verdict marker), then `label_add <pr> blocked:human`. Do not retry with another merge method.
