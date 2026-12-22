@@ -1,11 +1,19 @@
 ---
 name: worker-loop
-description: 'Runs one devloops worker tick: fixes changes-requested or failing devloops PRs, or implements one approved issue in a git worktree.'
+description: 'Runs devloops worker ticks: fixes changes-requested or failing devloops PRs, or implements one approved issue in a git worktree. Invoke as worker-loop (one tick now), worker-loop <interval> (for example worker-loop 10m; registers a recurring schedule first, then one tick), or worker-loop stop (cancels the recurring schedule).'
 ---
 
 # worker-loop
 
 One tick = one unit of work, then exit. No state DB; all state lives in the forge and claim store.
+
+## Commands
+
+- `worker-loop` (no interval): run one tick now and exit.
+- `worker-loop <interval>` (for example `worker-loop 10m`): before starting the tick, check if a recurring schedule for `worker-loop` in this repository already exists in the host agent's scheduler. If none exists, create one that runs every `<interval>`. Then run one tick now.
+- `worker-loop stop`: stop or remove the recurring `worker-loop` schedule for this repository; do not kill a tick that is already running.
+- Schedule prompt rule: when creating the recurring schedule, set its prompt to invoke the `worker-loop` skill for one tick (read `SKILL.md` and follow every tick step in order). Do not paraphrase or omit tick steps in the scheduled prompt.
+- If the host agent has no recurring scheduler tool, say so clearly and still run one tick now.
 
 ## Setup
 
