@@ -16,6 +16,17 @@ bash .agents/skills/forge/github.sh ensure_labels
 
 The first command installs all three skills (`forge`, `worker-loop`, `gatekeeper-loop`) under `.agents/skills/` and records them in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
 
+### Claude Code plugin
+
+Claude Code users can install the skills as a plugin instead of `npx skills add`:
+
+```text
+/plugin marketplace add fritzprix/devloops
+/plugin install devloops@devloops
+```
+
+Invoke the loops manually with `/devloops:worker-loop` or `/devloops:gatekeeper-loop`, or on a schedule through the host scheduler (for example `/devloops:worker-loop 10m`, or `/loop 10m /devloops:worker-loop` on hosts that have a `/loop` skill). Plugin installs skip the tick-start `npx skills add` sync, so no duplicate copies land under `.agents/skills/`.
+
 ### Agent instruction (copy-paste)
 
 Paste the block below into any agent that can run shell commands (Claude Code, Codex CLI, LibrAgent, ...), with its working directory set to the **target repository** workspace (the repo where devloops should run, not necessarily the devloops repo itself):

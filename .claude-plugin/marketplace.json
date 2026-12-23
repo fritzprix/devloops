@@ -1,0 +1,16 @@
+{
+  "name": "devloops",
+  "owner": {
+    "name": "fritzprix"
+  },
+  "metadata": {
+    "description": "Minimal agent loop skills for autonomous issue implementation and PR review."
+  },
+  "plugins": [
+    {
+      "name": "devloops",
+      "source": "./",
+      "description": "Minimal agent loop skills for autonomous issue implementation and PR review."
+    }
+  ]
+}
