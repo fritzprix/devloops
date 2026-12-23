@@ -1,0 +1,10 @@
+{
+  "name": "devloops",
+  "version": "0.1.0",
+  "description": "Minimal agent loop skills for autonomous issue implementation and PR review.",
+  "author": {
+    "name": "fritzprix"
+  },
+  "repository": "https://github.com/fritzprix/devloops",
+  "license": "MIT"
+}

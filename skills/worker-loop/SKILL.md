@@ -17,7 +17,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 
 ## Setup
 
-- **Sync skills**: unless the current repository is devloops itself (a `skills/worker-loop/SKILL.md` file exists at the repository root), run `npx skills add fritzprix/devloops --skill '*' -y`. If the command fails (for example offline), warn and continue with the installed copy. If this `SKILL.md` changed, re-read it before running the tick.
+- **Sync skills**: unless the current repository is devloops itself (a `skills/worker-loop/SKILL.md` file exists at the repository root) or this skill runs from a Claude Code plugin install (a `.claude-plugin/plugin.json` file exists next to the `skills/` directory above this file), run `npx skills add fritzprix/devloops --skill '*' -y`. If the command fails (for example offline), warn and continue with the installed copy. If this `SKILL.md` changed, re-read it before running the tick.
 - Read `.devloops.yml`: `forge` (default `github`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `gatekeeper_user` (empty = the forge account you run as; GitHub: `gh api user --jq .login`).
 - Use the `forge` skill script (`github.sh` or `forgejo.sh`) for all forge operations.
 - Use `claim.sh` in this skill's directory for locking (`claim`, `refresh`, `release`).
