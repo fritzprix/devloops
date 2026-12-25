@@ -7,6 +7,7 @@ mode: high             # high (human merges) | low (gatekeeper merges approved P
 test_cmd: "bash tests/claim_test.sh && bash tests/ensure_labels_test.sh && bash tests/list_issues_test.sh && bash tests/create_pr_test.sh"   # command run by worker and gatekeeper in their worktree
 coverage_cmd: ""       # optional; omit or leave empty to skip coverage check
 coverage_min: 80       # minimum coverage percentage when coverage_cmd is set
+trust_ci: false        # opt-in; when true, gatekeeper skips the local test_cmd run only when ci_status(head) is pass and coverage_cmd is unset
 
 stuck_rounds: 10       # consecutive rounds on one finding before adding blocked:human
 claim_ttl_min: 15      # minutes before a claim expires; a background heartbeat renews it while the host process lives

@@ -65,6 +65,7 @@ Invoking a loop skill with an interval (for example `worker-loop 10m` or `gateke
 | `test_cmd` | - | Test command run by worker and gatekeeper |
 | `coverage_cmd` | *(empty)* | Optional coverage command |
 | `coverage_min` | `80` | Minimum coverage percentage when `coverage_cmd` is set |
+| `trust_ci` | `false` | Opt-in: when `true`, the gatekeeper skips the local `test_cmd` run only when `ci_status(head_sha)` is `pass` and `coverage_cmd` is empty or omitted. Evidence verification and diff review always run |
 | `stuck_rounds` | `10` | Consecutive rounds on a finding before `blocked:human` |
 | `claim_ttl_min` | `60` | Claim lock TTL in minutes |
 | `gatekeeper_user` | *(empty)* | Login whose verdict comments count. Empty = the forge account the loops run as (GitHub: `gh api user --jq .login`) |

@@ -16,7 +16,7 @@ list_issues(label) - list_prs(base, [open|merged|closed|all]) - get_pr(head sha,
 Read the diff locally in a worktree with `git diff base...head`. Comments are append-only (no delete). Forgejo implements the same operations (phase 1 is a stub).
 
 ## Configuration `.devloops.yml`
-forge (github|forgejo) - claim (local|git-ref) - mode (high|low) - test_cmd - coverage_cmd (optional, skip if absent) - coverage_min - stuck_rounds (10) - claim_ttl_min (15) - gatekeeper_user (empty = the forge account that runs the loops) - merge_method (merge|squash|rebase, default merge)
+forge (github|forgejo) - claim (local|git-ref) - mode (high|low) - test_cmd - coverage_cmd (optional, skip if absent) - coverage_min - trust_ci (optional boolean, default false; gatekeeper skips the local test_cmd run only when trust_ci is true, ci_status(head) is pass, and coverage_cmd is unset) - stuck_rounds (10) - claim_ttl_min (15) - gatekeeper_user (empty = the forge account that runs the loops) - merge_method (merge|squash|rebase, default merge)
 
 ## Labels / marker
 - 2 control labels: `approved` (a human adds it to an issue), `blocked:human` (excludes from the automated loops)
@@ -48,7 +48,7 @@ base = current branch of the CWD. Work is done in a `git worktree`.
 3. Every target PR without a valid verdict (current head and body hash), oldest first:
    - Open and verify the `file:line` references in Evidence, and check that the Tests section exists. If not, `changes`.
    - If ci_status(head) is none, read the workflow files at the PR head: if a workflow should run test_cmd on pull requests to this base, wait (skip this PR this tick, no verdict, does not count toward stuck); otherwise finding: CI does not run on pull requests.
-   - Run test_cmd (and coverage_cmd) in its own worktree. If tests fail or coverage < coverage_min, `changes`.
+   - Run test_cmd (and coverage_cmd) in its own worktree. If tests fail or coverage < coverage_min, `changes`. Skip the local test_cmd run only when `trust_ci` is true, ci_status(head) is `pass`, and coverage_cmd is unset; Evidence verification and the diff review always run.
    - Review the diff and write `path:line` for each finding. If there are findings, `changes`; if none, `approve`.
    - Post the verdict comment, sync display verdict labels (`gatekeeper:approved` / `gatekeeper:changes-requested`), track findings, and run the stuck check (steps 4-5) before moving to the next PR.
 4. Finding tracking: before posting a verdict, read the previous verdict marker of this PR (it can be for an older head). A still-unresolved previous finding keeps its id and its count + 1; a resolved finding is dropped; a new finding gets a new id with count 1. Write `- [G1] path:line - text` in the body. Missing Evidence/Tests, no CI checks (none), test failure and coverage below the minimum get an id like other findings.
