@@ -9,7 +9,7 @@ set -euo pipefail
 subcmd="${1:-}"
 
 case "$subcmd" in
-  list_issues|list_prs|get_pr|create_pr|update_pr|ensure_labels|label_add|label_remove|comment_add|comment_list|ci_status|merge)
+  list_issues|list_prs|get_pr|create_pr|update_pr|retarget_pr|ensure_labels|label_add|label_remove|comment_add|comment_list|ci_status|merge)
     printf 'forge/forgejo: %s is not implemented (phase 1 stub)\n' "$subcmd" >&2
     exit 1
     ;;

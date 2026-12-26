@@ -128,9 +128,27 @@ case "$subcmd" in
       open_issues="$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[]' \
         | jq -s '[.[] | select(.pull_request == null) | .number] | unique')"
     fi
-    jq --argjson open "$open_issues" \
-      '[.[] | {number, title, body, labels,
-               blocked: (.native_blocked or (.body_refs | any(. as $r | $open | index($r))))}]
+    # `blocked_by` lists the numbers of the open blockers. Body references resolve against
+    # open_issues above. The native summary only exposes counts, so for natively blocked
+    # issues the numbers are fetched from the dependencies endpoint; entries whose state
+    # is closed are excluded. Only natively blocked issues trigger these extra calls.
+    deps_json="[]"
+    native_numbers="$(jq -r '[.[] | select(.native_blocked) | .number | tostring] | .[]' <<<"$listed")"
+    if [[ -n "$native_numbers" ]]; then
+      deps_json="$(
+        for n in $native_numbers; do
+          gh api "repos/$REPO/issues/$n/dependencies/blocked_by?per_page=100" --jq '.[] | {number, state}' \
+            | jq -s --argjson n "$n" '[.[] | . + {issue: $n}]'
+        done | jq -s 'add // []'
+      )"
+    fi
+    jq --argjson open "$open_issues" --argjson deps "$deps_json" \
+      '[.[] | . as $it
+          | ($it.body_refs | map(select(. as $r | $open | index($r)))) as $body_open
+          | ($deps | map(select(.issue == $it.number and ((.state // "open") != "closed")) | .number)) as $native_open
+          | {number, title, body, labels,
+             blocked: ($it.native_blocked or ($body_open | length > 0)),
+             blocked_by: (($body_open + $native_open) | unique | sort)}]
        | sort_by(.number)' <<<"$listed"
     ;;
 
@@ -142,9 +160,14 @@ case "$subcmd" in
       open|merged|closed|all) ;;
       *) die "invalid state: $state (open|merged|closed|all)" ;;
     esac
-    gh pr list --repo "$REPO" --state "$state" --base "$base" --limit 100 \
-      --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels,state \
-      | jq 'sort_by(.number) | [.[] | {
+    if [[ "$base" == *\* ]]; then
+      # Prefix mode (trailing `*`): `gh pr list --base` matches exact branch names only,
+      # so list every PR of this state and filter baseRefName client-side. Used for
+      # stacked-PR discovery with the pattern `devloops/issue-*`.
+      prefix="${base%\*}"
+      gh pr list --repo "$REPO" --state "$state" --limit 300 \
+        --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels,state \
+        | jq --arg p "$prefix" 'sort_by(.number) | [.[] | select(.baseRefName | startswith($p)) | {
           number,
           title,
           head: .headRefName,
@@ -154,6 +177,20 @@ case "$subcmd" in
           labels: [.labels[].name],
           state: (.state | ascii_downcase)
         }]'
+    else
+      gh pr list --repo "$REPO" --state "$state" --base "$base" --limit 100 \
+        --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels,state \
+        | jq 'sort_by(.number) | [.[] | {
+          number,
+          title,
+          head: .headRefName,
+          head_sha: .headRefOid,
+          base: .baseRefName,
+          draft: .isDraft,
+          labels: [.labels[].name],
+          state: (.state | ascii_downcase)
+        }]'
+    fi
     ;;
 
   get_pr)
@@ -203,6 +240,18 @@ case "$subcmd" in
     [[ -f "$body_file" && -r "$body_file" ]] || die "body file not readable: $body_file"
     gh pr edit "$pr" --repo "$REPO" --body-file "$body_file" >/dev/null
     jq -n --argjson pr "$pr" '{ok: true, pr: $pr}'
+    ;;
+
+  retarget_pr)
+    [[ $# -eq 2 ]] || die "usage: github.sh retarget_pr <pr> <new-base>"
+    pr="$1"
+    need_int "$pr"
+    new_base="$2"
+    [[ -n "$new_base" ]] || die "empty new base"
+    # Changes the base branch of PR <pr>. Used to promote a stacked PR (base
+    # devloops/issue-*) to the CWD base branch after its parent PR merged.
+    gh pr edit "$pr" --repo "$REPO" --base "$new_base" >/dev/null
+    jq -n --argjson pr "$pr" --arg base "$new_base" '{ok: true, pr: $pr, base: $base}'
     ;;
 
   label_add)
