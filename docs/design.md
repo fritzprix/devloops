@@ -1,6 +1,6 @@
 # devloops - phase 1 design (one page)
 
-Goal: build from an empty folder. Two skills + a shared forge adapter + a claim interface. All state is in the forge (labels, comments, PRs) and in the claim store.
+Goal: build from an empty folder. Two loop skills + a user-facing interview skill + a shared forge adapter + a claim interface. All state is in the forge (labels, comments, PRs) and in the claim store.
 
 ## Folders
 ```
@@ -8,8 +8,12 @@ skills/
   forge/         SKILL.md (install and call path), interface.md (operations and I/O), github.sh, forgejo.sh (stub)
   worker-loop/SKILL.md
   gatekeeper-loop/SKILL.md
+  feature-interview/SKILL.md   (user-facing interactive spec interview; no forge calls)
 ```
 `forge` is also a skill folder, so `npx skills add` installs it together with the loop skills. The claim script (`claim.sh`) and the PR body preflight (`validate_pr_body.sh`) are in `worker-loop` (only the worker uses them; the worker runs the preflight on the body file before `create_pr`/`update_pr`).
+
+## feature-interview (user-facing, no forge)
+`skills/feature-interview/SKILL.md` is the upstream entry point: `feature-interview <brief request>` runs a silent repo scan, an iterative decision interview (2-4 rounds, recommended defaults for every question), a decision gate, and then writes SSOT documents (`SPEC.md`, `DESIGN.md`, `MILESTONES.md`, `README.md`; greenfield at the repo root, brownfield under `docs/features/<slug>/`) with a cross-check (REQ mapping, milestone exit criteria, README links). It makes no forge calls and needs no git remote. `MILESTONES.md` intentionally stops at milestones (Goal, REQ scope, Depends on, Exit Criteria, Deferred/Risks) with no fixed per-issue lists: dynamic issue scaffolding from milestones + SSOT is a separate future planner/PM loop, out of scope here.
 
 ## Forge adapter (12 remote forge operations + 1 local helper (body_hash), subcommand call + stdout JSON)
 list_issues(label) - list_prs(base, [open|merged|closed|all]) - get_pr(head sha, base, draft, mergeable, body, labels) - create_pr(base, head, title, body-file) - update_pr(pr, body-file) - ensure_labels() idempotent install setup for the four devloops labels - label_add(target, label) - label_remove(target, label) - comment_add(target, body) - comment_list(target -> id, author login, body, created_at) - ci_status(sha) -> pass|fail|pending|none, raw facts only (pending = checks or statuses exist and some are still running; none = no checks and no statuses at all; not a pass). Scripts do not read workflow files; the gatekeeper and worker decide from the workflow files at the PR head. - merge(pr, expect_head) - exit 0 merged, 3 head moved (not an error, next tick), 1 other failure
@@ -64,4 +68,4 @@ base = current branch of the CWD. Work is done in a `git worktree`.
 | stuck | `blocked:human` | `blocked:human` |
 
 ## Out of scope
-Issue validity check and automatic approval (phase 2) - `devloop` orchestrator, RFC issues (phase 3) - real Forgejo implementation - git-ref claim implementation (when needed) - multiple repositories.
+Issue validity check and automatic approval (phase 2) - `devloop` orchestrator, RFC issues (phase 3) - real Forgejo implementation - git-ref claim implementation (when needed) - multiple repositories - dynamic issue scaffolding from `MILESTONES.md` + SSOT (future planner/PM loop; `feature-interview` generates the SSOT documents and milestones only).
