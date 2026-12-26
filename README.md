@@ -49,7 +49,7 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 
 ## Skills
 
-- `skills/forge`: Shared forge adapter with 12 remote forge operations + 1 local helper (body_hash) (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/forge`: Shared forge adapter with 13 remote forge operations (incl. `retarget_pr`) + 1 local helper (body_hash) (`github.sh` via `gh`, `forgejo.sh` stub).
 - `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 - `skills/feature-interview`: User-facing interactive spec interview (`feature-interview <brief request>`) that turns a rough idea into SSOT documents (`SPEC.md`, `DESIGN.md`, `MILESTONES.md`, `README.md`). Purely in-repo: no forge calls, works without a git remote.
@@ -67,6 +67,7 @@ Invoking a loop skill with an interval (for example `worker-loop 10m` or `gateke
 | `coverage_cmd` | *(empty)* | Optional coverage command |
 | `coverage_min` | `80` | Minimum coverage percentage when `coverage_cmd` is set |
 | `trust_ci` | `false` | Opt-in: when `true`, the gatekeeper skips the local `test_cmd` run only when `ci_status(head_sha)` is `pass` and `coverage_cmd` is empty or omitted. Evidence verification and diff review always run |
+| `stack_prs` | `false` | Opt-in: when `true`, the worker may start a blocked issue as a depth-1 stacked PR on its parent PR once that PR is gatekeeper-approved and CI-passing; stacked PRs carry a `<!-- devloops:stack ... -->` marker, are reviewed against their parent branch, and are promoted to the base branch (marker removed, `retarget_pr`) once the parent merges |
 | `stuck_rounds` | `10` | Consecutive rounds on a finding before `blocked:human` |
 | `claim_ttl_min` | `60` | Claim lock TTL in minutes |
 | `gatekeeper_user` | *(empty)* | Login whose verdict comments count. Empty = the forge account the loops run as (GitHub: `gh api user --jq .login`) |
@@ -83,4 +84,5 @@ Create them on a new repo with `bash .agents/skills/forge/<forge>.sh ensure_labe
 ## Notes
 
 - `Closes #N` closes the issue only when the PR merges into the repository's default branch. If the base branch is not the default branch, a human must close the issue after the merge. The worker skips an issue that already has a merged `devloops/issue-<N>` PR.
+- With `stack_prs: true`, an issue blocked by exactly one open blocker may start as a stacked PR (depth 1) when the blocker's PR is gatekeeper-approved and CI-passing; the stacked PR carries a `<!-- devloops:stack parent_pr=<P> parent_head=<sha> -->` marker and is automatically promoted to the base branch once the parent merges.
 - To stop work on an issue, remove the `approved` label from it.

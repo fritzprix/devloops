@@ -1,6 +1,6 @@
 ---
 name: forge
-description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 12 JSON subcommands.
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 13 JSON subcommands.
 ---
 
 # forge
@@ -31,10 +31,11 @@ Run from the target repository's working directory. The repo is derived from `gi
 
 See `interface.md` in this directory for exact arguments and JSON outputs:
 - `list_issues <label>`
-- `list_prs <base> [open|merged|closed|all]`
+- `list_prs <base> [open|merged|closed|all]` (trailing `*` in `<base>` = branch-name prefix mode)
 - `get_pr <pr>`
 - `create_pr <base> <head> <title> <body-file>`
 - `update_pr <pr> <body-file>`
+- `retarget_pr <pr> <new-base>`
 - `body_hash <get_pr-json-file|->` (local helper, no network)
 - `ensure_labels` (install/setup; idempotent)
 - `label_add <target> <label>`

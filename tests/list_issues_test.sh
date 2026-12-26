@@ -10,7 +10,8 @@ GH_LOG="${STUB_DIR}/gh.log"
 : >"$GH_LOG"
 PAGES="${STUB_DIR}/pages"
 OPEN_PAGES="${STUB_DIR}/open_pages"
-mkdir -p "$PAGES" "$OPEN_PAGES"
+DEPS_DIR="${STUB_DIR}/deps"
+mkdir -p "$PAGES" "$OPEN_PAGES" "$DEPS_DIR"
 
 cleanup() {
   rm -rf "$STUB_DIR" "$TMP_GIT"
@@ -56,6 +57,16 @@ case "$url" in
     printf 'stub gh: unexpected api url: %s\n' "$url" >&2
     exit 1
   esac
+# The native dependencies call (issues/<n>/dependencies/blocked_by) serves the
+# per-issue fixture $GH_STUB_DEPS/<n>.json; a missing file yields an empty
+# stream (the endpoint returned no blockers).
+if [[ "$url" =~ ^repos/test-owner/test-repo/issues/([0-9]+)/dependencies/blocked_by ]]; then
+  dep_n="${BASH_REMATCH[1]}"
+  if [[ -e "${GH_STUB_DEPS:?}/$dep_n.json" ]]; then
+    jq -c "$jq_filter" "${GH_STUB_DEPS}/$dep_n.json"
+  fi
+  exit 0
+fi
 # The labeled call carries a labels= query parameter; the repo-wide open-issues call
 # does not. Serve the matching fixture directory so tests can tell the two apart.
 if [[ "$url" == *"labels="* ]]; then
@@ -98,6 +109,7 @@ check() {
 export GH_STUB_LOG="$GH_LOG"
 export GH_STUB_PAGES="$PAGES"
 export GH_STUB_OPEN_PAGES="$OPEN_PAGES"
+export GH_STUB_DEPS="$DEPS_DIR"
 export PATH="${STUB_DIR}:${PATH}"
 
 # --- Case 1: blocked flag, pull-request filtering, sort across two pages ---
@@ -119,6 +131,12 @@ cat >"$PAGES/page2.json" <<'JSON'
 ]
 JSON
 
+cat >"$DEPS_DIR/5.json" <<'JSON'
+[
+  {"number": 4, "state": "open"},
+  {"number": 3, "state": "closed"}
+]
+JSON
 : >"$GH_LOG"
 out="$(bash "$GITHUB_SH" list_issues approved)"
 check "sorted by ascending number across pages" '. | map(.number)' '[2, 5, 9]' "$out"
@@ -126,8 +144,10 @@ check "blocked true when open blockers exist" '[.[] | select(.number == 5) | .bl
 check "blocked false when no dependencies exist" '[.[] | select(.number == 9) | .blocked]' '[false]' "$out"
 check "blocked false when dependencies are all closed" '[.[] | select(.number == 2) | .blocked]' '[false]' "$out"
 check "pull request entries filtered out" '[.[] | select(.number == 77)] | length' '0' "$out"
-check "every entry has the full schema" '[.[] | keys] | unique' '[["blocked", "body", "labels", "number", "title"]]' "$out"
+check "every entry has the full schema" '[.[] | keys] | unique' '[["blocked", "blocked_by", "body", "labels", "number", "title"]]' "$out"
 check "labels stay label-name strings" '[.[] | .labels]' '[["approved"], ["approved"], ["approved"]]' "$out"
+check "blocked_by lists open native blockers, closed excluded" '[.[] | select(.number == 5) | .blocked_by]' '[[4]]' "$out"
+check "blocked_by empty when there are no blockers" '[.[] | select(.number == 2 or .number == 9) | .blocked_by]' '[[], []]' "$out"
 
 # --- Case 2: missing issue_dependencies_summary falls back to blocked false ---
 rm -f "$PAGES"/page*.json
@@ -137,7 +157,7 @@ cat >"$PAGES/page1.json" <<'JSON'
 ]
 JSON
 out="$(bash "$GITHUB_SH" list_issues approved)"
-check "missing summary yields blocked false" '.' '[{"number": 3, "title": "No dependency summary", "body": "b3", "labels": [], "blocked": false}]' "$out"
+check "missing summary yields blocked false" '.' '[{"number": 3, "title": "No dependency summary", "body": "b3", "labels": [], "blocked": false, "blocked_by": []}]' "$out"
 
 # --- Case 3: no open issues yields an empty array ---
 rm -f "$PAGES"/page*.json
@@ -146,7 +166,7 @@ out="$(bash "$GITHUB_SH" list_issues approved)"
 check "empty issue list yields empty array" '.' '[]' "$out"
 
 # --- Case 4: body Blocked-by lines resolve against open repo issues ---
-rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json
+rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json "$DEPS_DIR"/*.json
 cat >"$PAGES/page1.json" <<'JSON'
 [
   {"number": 20, "title": "Body ref to labeled open issue", "body": "Depends on work.\nBlocked-by: #21\n",
@@ -177,6 +197,11 @@ cat >"$OPEN_PAGES/page1.json" <<'JSON'
    "pull_request": {"url": "https://api.github.com/repos/test-owner/test-repo/pulls/31"}}
 ]
 JSON
+cat >"$DEPS_DIR/28.json" <<'JSON'
+[
+  {"number": 29, "state": "closed"}
+]
+JSON
 : >"$GH_LOG"
 out="$(bash "$GITHUB_SH" list_issues approved)"
 check "blocked = native or open body Blocked-by ref (labeled, unlabeled, closed, self, prose, PR)" \
@@ -190,6 +215,16 @@ check "blocked = native or open body Blocked-by ref (labeled, unlabeled, closed,
     {"number": 28, "blocked": true},
     {"number": 30, "blocked": false},
     {"number": 32, "blocked": false}]' "$out"
+check "blocked_by = open body refs; closed native entries excluded" 'map({number, blocked_by})' \
+  '[{"number": 20, "blocked_by": [21]},
+    {"number": 21, "blocked_by": []},
+    {"number": 22, "blocked_by": [23]},
+    {"number": 24, "blocked_by": []},
+    {"number": 26, "blocked_by": []},
+    {"number": 27, "blocked_by": []},
+    {"number": 28, "blocked_by": []},
+    {"number": 30, "blocked_by": []},
+    {"number": 32, "blocked_by": []}]' "$out"
 open_log_line="$(sed -n 2p "$GH_LOG")"
 want_open_log='api --paginate repos/test-owner/test-repo/issues?state=open&per_page=100 --jq .[]'
 if [[ "$open_log_line" == "$want_open_log" ]]; then
@@ -198,14 +233,14 @@ else
   fail "open-issues call shape (got: $open_log_line)"
 fi
 call_count="$(wc -l <"$GH_LOG")"
-if [[ "$call_count" -eq 2 ]]; then
-  pass "exactly two API calls when body refs need resolving"
+if [[ "$call_count" -eq 3 ]]; then
+  pass "exactly three API calls when body refs and native deps need resolving"
 else
-  fail "expected 2 API calls, got $call_count"
+  fail "expected 3 API calls, got $call_count"
 fi
 
 # --- Case 5: no extra open-issues call when no unblocked issue has body refs ---
-rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json
+rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json "$DEPS_DIR"/*.json
 cat >"$PAGES/page1.json" <<'JSON'
 [
   {"number": 40, "title": "Plain body", "body": "No dependency lines here", "labels": [{"name": "approved"}]},
@@ -215,18 +250,30 @@ cat >"$PAGES/page1.json" <<'JSON'
 ]
 JSON
 : >"$GH_LOG"
+cat >"$DEPS_DIR/41.json" <<'JSON'
+[
+  {"number": 42, "state": "open"}
+]
+JSON
 out="$(bash "$GITHUB_SH" list_issues approved)"
 check "native blocker stays blocked; plain issue not blocked" 'map({number, blocked})' \
   '[{"number": 40, "blocked": false}, {"number": 41, "blocked": true}]' "$out"
+check "blocked_by from the native dependencies endpoint" 'map({number, blocked_by})' \
+  '[{"number": 40, "blocked_by": []}, {"number": 41, "blocked_by": [42]}]' "$out"
 call_count="$(wc -l <"$GH_LOG")"
-if [[ "$call_count" -eq 1 ]]; then
-  pass "open-issues lookup skipped when no unblocked issue has body refs"
+if [[ "$call_count" -eq 2 ]]; then
+  pass "labeled call plus one native deps call"
 else
-  fail "open-issues lookup should be skipped (log lines: $call_count)"
+  fail "expected 2 API calls (labeled + native deps), got $call_count"
+fi
+if ! grep -q 'issues?state=open&per_page' "$GH_LOG"; then
+  pass "repo-wide open-issues lookup skipped when no unblocked issue has body refs"
+else
+  fail "repo-wide open-issues lookup should be skipped (log: $(tr '\n' ';' <"$GH_LOG"))"
 fi
 
 # --- Case 6: REST call shape: paginated endpoint, URL-encoded label ---
-rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json
+rm -f "$PAGES"/page*.json "$OPEN_PAGES"/page*.json "$DEPS_DIR"/*.json
 echo '[]' >"$PAGES/page1.json"
 : >"$GH_LOG"
 out="$(bash "$GITHUB_SH" list_issues 'my label')"
