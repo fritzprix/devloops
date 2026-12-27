@@ -84,6 +84,40 @@ require_cmd git
 require_cmd gh
 require_cmd jq
 
+# Retry transient gh CLI failures (502/503/504, network/TLS timeouts).
+# Override delays via DEVLOOPS_GH_RETRY_DELAYS (space-separated seconds, default "2 5"; "0" disables).
+gh() {
+  local delays="${DEVLOOPS_GH_RETRY_DELAYS:-2 5}"
+  local tmp_out tmp_err rc d err
+  tmp_out="$(mktemp)"
+  tmp_err="$(mktemp)"
+  while true; do
+    rc=0
+    command gh "$@" >"$tmp_out" 2>"$tmp_err" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+      cat "$tmp_out"
+      cat "$tmp_err" >&2
+      rm -f "$tmp_out" "$tmp_err"
+      return 0
+    fi
+    err="$(cat "$tmp_err")"
+    if [[ -n "$delays" && "$delays" != "0" ]] && printf '%s' "$err" | grep -qiE 'HTTP 50[234]|Bad Gateway|Service Unavailable|Gateway Timeout|timed out|connection reset|TLS handshake|unexpected EOF'; then
+      d="${delays%% *}"
+      if [[ "$delays" == *" "* ]]; then
+        delays="${delays#* }"
+      else
+        delays=""
+      fi
+      sleep "$d"
+      continue
+    fi
+    cat "$tmp_out"
+    cat "$tmp_err" >&2
+    rm -f "$tmp_out" "$tmp_err"
+    return $rc
+  done
+}
+
 subcmd="${1:-}"
 [[ -n "$subcmd" ]] || die "usage: github.sh <subcommand> [args...]"
 shift
@@ -318,7 +352,14 @@ case "$subcmd" in
     status_json="$(gh api "repos/$REPO/commits/$sha/status")"
     checks_json="$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100")"
     result="$(jq -n --argjson st "$status_json" --argjson ch "$checks_json" '
-      ($ch.check_runs // []) as $runs |
+      ($ch.check_runs // []) as $raw |
+      # Drop check suites where every run is skipped (empty/label-triggered runs),
+      # then keep only the latest run per check name so a passed re-run overrides an older failure.
+      (
+        ($raw | map(select(.check_suite.id != null)) | group_by(.check_suite.id)
+          | map(select(all(.status == "completed" and .conclusion == "skipped") | not)) | add // [])
+        + ($raw | map(select(.check_suite.id == null and ((.status == "completed" and .conclusion == "skipped") | not))))
+      ) | group_by(.name // "") | map(max_by([(.started_at // ""), (.id // 0)])) as $runs |
       ($runs | any(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled" or .conclusion == "action_required" or .conclusion == "startup_failure" or .conclusion == "stale")) as $run_fail |
       ($st.state == "failure" or $st.state == "error") as $st_fail |
       ($runs | any(.status != "completed")) as $run_pending |
