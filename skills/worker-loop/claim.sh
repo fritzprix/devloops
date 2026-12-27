@@ -235,6 +235,7 @@ case "$subcmd" in
         if mv "$lockdir" "$gone" 2>/dev/null; then
           rm -rf "$gone"
           printf 'ok\n'
+          printf 'claim: released %s; check tick steps 1-3 for the next valid work item before exiting.\n' "$target" >&2
           exit 0
         fi
       fi

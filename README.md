@@ -50,7 +50,7 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 ## Skills
 
 - `skills/forge`: Shared forge adapter with 13 remote forge operations (incl. `retarget_pr`) + 1 local helper (body_hash) (`github.sh` via `gh`, `forgejo.sh` stub).
-- `skills/worker-loop`: Runs one worker tick (fixes `changes`-requested or failing PRs, or implements an `approved` issue in a `git worktree`) using `claim.sh` for concurrency.
+- `skills/worker-loop`: Runs a worker tick that drains valid work items in priority order (fixes `changes`-requested or failing PRs, then implements `approved` issues in `git worktree`s) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 - `skills/feature-interview`: User-facing interactive spec interview (`feature-interview <brief request>`) that turns a rough idea into SSOT documents (`SPEC.md`, `DESIGN.md`, `MILESTONES.md`, `README.md`). Purely in-repo: no forge calls, works without a git remote.
 

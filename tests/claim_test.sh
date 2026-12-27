@@ -79,13 +79,25 @@ else
   fail "refresh/release with wrong token (got refresh=$res_ref_wrong release=$res_rel_wrong)"
 fi
 
-# 3. Refresh with right token -> ok, then release -> ok
+# 3. Refresh with right token -> ok, then release -> ok (and stderr next-item hint)
 res_ref_ok="$(bash "$CLAIM_SH" refresh issue-1 "$winner_token")"
-res_rel_ok="$(bash "$CLAIM_SH" release issue-1 "$winner_token")"
-if [[ "$res_ref_ok" == "ok" && "$res_rel_ok" == "ok" ]]; then
-  pass "refresh and release with valid token returns ok"
+rel_err_file="$TMPDIR_TEST/rel_ok.err"
+res_rel_ok="$(bash "$CLAIM_SH" release issue-1 "$winner_token" 2>"$rel_err_file")"
+rel_err="$(cat "$rel_err_file")"
+if [[ "$res_ref_ok" == "ok" && "$res_rel_ok" == "ok" && "$rel_err" == *"released issue-1"* && "$rel_err" == *"next valid work item"* ]]; then
+  pass "refresh and release with valid token returns ok and emits next-item hint on stderr"
 else
-  fail "refresh/release with valid token (got refresh=$res_ref_ok release=$res_rel_ok)"
+  fail "refresh/release with valid token (got refresh=$res_ref_ok release=$res_rel_ok stderr=$rel_err)"
+fi
+
+# 3b. Release with wrong/lost token does not emit next-item hint on stderr
+rel_lost_err_file="$TMPDIR_TEST/rel_lost.err"
+res_rel_lost="$(bash "$CLAIM_SH" release issue-1 "$winner_token" 2>"$rel_lost_err_file")"
+rel_lost_err="$(cat "$rel_lost_err_file")"
+if [[ "$res_rel_lost" == "lost" && -z "$rel_lost_err" ]]; then
+  pass "lost release returns lost with no stderr hint"
+else
+  fail "lost release stderr check (got release=$res_rel_lost stderr=$rel_lost_err)"
 fi
 
 # 4. Claim after release -> ok
@@ -100,7 +112,7 @@ fi
 
 # Release for clean state
 if [[ -n "$second_token" ]]; then
-  bash "$CLAIM_SH" release issue-1 "$second_token" >/dev/null
+  bash "$CLAIM_SH" release issue-1 "$second_token" >/dev/null 2>&1
 fi
 
 # 5. Expired lock takeover (heartbeat disabled via DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0:
@@ -125,7 +137,7 @@ if [[ "$res_exp2" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   else
     fail "expired lock takeover state mismatch (old_ref=$old_ref old_rel=$old_rel)"
   fi
-  bash "$CLAIM_SH" release pr-42 "$new_token" >/dev/null
+  bash "$CLAIM_SH" release pr-42 "$new_token" >/dev/null 2>&1
 else
   fail "expired lock takeover failed (got: $res_exp2)"
 fi
@@ -141,7 +153,7 @@ if [[ "$res_hb1" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   if [[ -n "$hb1_pid" ]] && kill -0 "$hb1_pid" 2>/dev/null; then
     hb1_state=alive
   fi
-  bash "$CLAIM_SH" release hb-alive "$hb1_token" >/dev/null
+  bash "$CLAIM_SH" release hb-alive "$hb1_token" >/dev/null 2>&1
   if [[ "$res_hb2" == "busy" && "$hb1_state" == "alive" ]]; then
     pass "heartbeat keeps claim alive past TTL (second claim busy, heartbeat alive)"
   else
@@ -156,7 +168,7 @@ res_hb3="$(DEVLOOPS_CLAIM_TTL_SEC=3 bash "$CLAIM_SH" claim hb-release)"
 if [[ "$res_hb3" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   hb3_token="${BASH_REMATCH[1]}"
   hb3_pid="$(cat "$CLAIMS_ROOT/hb-release/heartbeat.pid" 2>/dev/null || true)"
-  res_hb4="$(bash "$CLAIM_SH" release hb-release "$hb3_token")"
+  res_hb4="$(bash "$CLAIM_SH" release hb-release "$hb3_token" 2>/dev/null)"
   hb3_dead=no
   for _ in 1 2 3 4; do
     if [[ -z "$hb3_pid" ]] || ! kill -0 "$hb3_pid" 2>/dev/null; then
@@ -168,7 +180,7 @@ if [[ "$res_hb3" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   res_hb5="$(DEVLOOPS_CLAIM_TTL_SEC=3 DEVLOOPS_CLAIM_HEARTBEAT_MAX_SEC=0 bash "$CLAIM_SH" claim hb-release)"
   if [[ "$res_hb4" == "ok" && "$hb3_dead" == "yes" && "$res_hb5" =~ ^ok\ ([a-f0-9]+)$ ]]; then
     hb3_new="${BASH_REMATCH[1]}"
-    bash "$CLAIM_SH" release hb-release "$hb3_new" >/dev/null
+    bash "$CLAIM_SH" release hb-release "$hb3_new" >/dev/null 2>&1
     pass "release stops the heartbeat process and frees the claim"
   else
     fail "release stops heartbeat (release=$res_hb4 heartbeat_dead=$hb3_dead reclaim=$res_hb5)"
@@ -195,7 +207,7 @@ if [[ "$res_hb6" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   if [[ "$hb6_dead" == "yes" && "$res_hb7" =~ ^ok\ ([a-f0-9]+)$ && "${BASH_REMATCH[1]}" != "$hb6_token" ]]; then
     hb7_new="${BASH_REMATCH[1]}"
     old_ref="$(bash "$CLAIM_SH" refresh hb-max "$hb6_token")"
-    bash "$CLAIM_SH" release hb-max "$hb7_new" >/dev/null
+    bash "$CLAIM_SH" release hb-max "$hb7_new" >/dev/null 2>&1
     if [[ "$old_ref" == "lost" ]]; then
       pass "heartbeat max lifetime ceiling stops it; takeover after TTL works"
     else
@@ -228,7 +240,7 @@ if [[ "$res_hb8" =~ ^ok\ ([a-f0-9]+)$ ]]; then
   if [[ "$hb8_dead" == "yes" && "$res_hb9" =~ ^ok\ ([a-f0-9]+)$ && "${BASH_REMATCH[1]}" != "$hb8_token" ]]; then
     hb9_new="${BASH_REMATCH[1]}"
     old_ref="$(bash "$CLAIM_SH" refresh hb-watch "$hb8_token")"
-    bash "$CLAIM_SH" release hb-watch "$hb9_new" >/dev/null
+    bash "$CLAIM_SH" release hb-watch "$hb9_new" >/dev/null 2>&1
     if [[ "$old_ref" == "lost" ]]; then
       pass "heartbeat stops when the watched process exits; takeover after TTL works"
     else

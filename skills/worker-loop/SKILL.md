@@ -1,17 +1,17 @@
 ---
 name: worker-loop
-description: 'Runs devloops worker ticks: fixes changes-requested or failing devloops PRs, or implements one approved issue in a git worktree. Invoke as worker-loop (one tick now), worker-loop <interval> (for example worker-loop 10m; registers a recurring schedule first, then one tick), or worker-loop stop (cancels the recurring schedule).'
+description: 'Runs devloops worker ticks: fixes changes-requested or failing devloops PRs and implements approved issues in git worktrees, draining valid items until none remain. Invoke as worker-loop (one tick now), worker-loop <interval> (for example worker-loop 10m; registers a recurring schedule first, then one tick), or worker-loop stop (cancels recurring schedules).'
 ---
 
 # worker-loop
 
-One tick = one unit of work, then exit. No state DB; all state lives in the forge and claim store.
+One tick drains valid work items in priority order until none remain, then exits. No state DB; all state lives in the forge and claim store.
 
 ## Commands
 
 - `worker-loop` (no interval): run one tick now and exit.
-- `worker-loop <interval>` (for example `worker-loop 10m`): before starting the tick, check if a recurring schedule for `worker-loop` in this repository already exists in the host agent's scheduler. If none exists, create one that runs every `<interval>`. Then run one tick now.
-- `worker-loop stop`: stop or remove the recurring `worker-loop` schedule for this repository; do not kill a tick that is already running.
+- `worker-loop <interval>` (for example `worker-loop 10m`): before starting the tick, create a recurring schedule in the host agent's scheduler that runs every `<interval>`. Then run one tick now.
+- `worker-loop stop`: stop or remove recurring `worker-loop` schedules for this repository; do not kill a tick that is already running.
 - Schedule prompt rule: when creating the recurring schedule, set its prompt to invoke the `worker-loop` skill for one tick (read `SKILL.md` and follow every tick step in order). Do not paraphrase or omit tick steps in the scheduled prompt.
 - If the host agent has no recurring scheduler tool, say so clearly and still run one tick now.
 
@@ -31,11 +31,16 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
 - **Target PR**: open, non-draft, `head` starts with `devloops/issue-`, `base` = CWD branch, no `blocked:human` label.
 - **Stacked PR** (only when `stack_prs: true`): open, non-draft PR whose `head` starts with `devloops/issue-` and whose `base` is a `devloops/issue-*` branch (discover with `list_prs devloops/issue-* open`), no `blocked:human` label, and whose parent PR exists: the PR whose `head` equals the stacked PR's `base` branch and whose `base` = CWD branch (found with `list_prs <base> all`, open or merged). Max stack depth is 1. A stacked PR body carries the marker `<!-- devloops:stack parent_pr=<P> parent_head=<sha> -->`, where `<P>` is the parent PR number and `<sha>` is the parent head SHA the stacked branch was branched/restacked from. Stacked PRs are maintained by tick 2 (promotion/restack); while their `base` != CWD branch they are never merged.
 - **Valid verdict**: most recent comment, written by `gatekeeper_user` (check `author` in `comment_list`), whose first line matches `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` where `<sha>` equals the PR's current `head_sha` and `<hash>` equals the current body hash. Get the body hash with `body_hash` on the `get_pr` output; a verdict is valid only when both head and body hash match.
-- **Claim lifecycle**: `claim <target>` returns `ok <token>` or `busy` (skip if `busy`). The claim renews its lease automatically: a background heartbeat keeps it alive until `release <target> <token>`, or until the host process that claimed it exits (the claim then expires after the TTL and another worker may take over). Call `release <target> <token>` when finished.
+- **Claim lifecycle**: `claim <target>` returns `ok <token>` or `busy` (skip if `busy`). The claim renews its lease automatically: a background heartbeat keeps it alive until `release <target> <token>`, or until the host process that claimed it exits (the claim then expires after the TTL and another worker may take over). Call `release <target> <token>` when finished; on success, `release` prints `ok` on stdout and a next-item reminder on stderr.
 - Always push PR branches with an explicit lease: `git push --force-with-lease=refs/heads/<branch>:<expected remote sha, empty if the branch must not exist yet> origin HEAD:refs/heads/<branch>`. Read the expected sha with `git ls-remote origin refs/heads/<branch>` after a `git fetch`. A bare `--force-with-lease` is not safe here, because another local worker's `git fetch` moves the shared `origin/<branch>` ref.
 - **Valid verdict marker**: the marker must be the first line of the comment. A marker that is quoted, indented, inside a code fence or written by another author is ignored.
 
-## Tick (stop after completing one item)
+## Tick (drain valid items, then exit)
+
+Repeat steps 1 -> 2 -> 3 in priority order until no valid item remains:
+- After completing an item and calling `release <target> <token>`, re-check from step 1 for the next valid work item (the `release` stderr reminder is your cue to check before exiting).
+- Do not retry an item you already skipped or handled in this tick (for example `busy` claims, PRs waiting for CI checks to be created, or issues skipped because an open or merged PR already exists).
+- Exit the tick once steps 1-3 find no remaining valid item to claim.
 
 1. **PR with valid verdict `changes`**:
    - Find a target PR whose valid verdict has `result=changes`.
@@ -69,7 +74,7 @@ One tick = one unit of work, then exit. No state DB; all state lives in the forg
      - `list_prs <base> all` shows an open, non-draft, non-`blocked:human` PR `#P` whose `head` is `devloops/issue-<A>` and whose `base` = CWD branch;
      - `#P` has a valid gatekeeper verdict `result=approve`, `ci_status` of `#P`'s `head_sha` is `pass`, and `get_pr` `mergeable` is not `false` (`null` = the forge has not computed it yet; acceptable).
      When eligible, follow the same claim/worktree/push/body flow below with these differences: the detached worktree starts at `origin/devloops/issue-<A>` (not `origin/<base>`); the PR body additionally contains the stack marker `<!-- devloops:stack parent_pr=<P> parent_head=<#P head_sha> -->`; `create_pr` uses `devloops/issue-<A>` as `<base>`; and **CI must exist for the stacked base** — if no workflow runs `test_cmd` on pull requests targeting `devloops/issue-<A>`, add `devloops/issue-*` to the workflow's `pull_request` `branches` trigger (or add a minimal CI workflow) in this same PR. When not eligible, skip `#B` as usual.
-   - `claim issue-<N>`, then `git fetch origin`. Check again with `list_prs <base> all`: if an open PR from `devloops/issue-<N>` exists, skip it (the PR flow handles it); if a merged PR exists, skip it. Otherwise continue. If you skip, `release` and stop.
+   - `claim issue-<N>`, then `git fetch origin`. Check again with `list_prs <base> all`: if an open PR from `devloops/issue-<N>` exists, skip it (the PR flow handles it); if a merged PR exists, skip it. Otherwise continue. If you skip, `release` and continue to the next eligible item (do not retry this issue in the same tick).
    - Always start fresh: create a detached `git worktree` at `origin/<base>`, then `git switch -c devloops/issue-<N>` in it. If a local branch of that name already exists from a crashed run, delete it first (`git branch -D`). Do not resume an old remote `devloops/issue-<N>` branch; the push below overwrites it.
    - Read relevant code, implement the fix, run `test_cmd` (and `coverage_cmd` against `coverage_min` when set).
    - **CI must exist**: read the workflow files yourself. If none runs `test_cmd` on pull requests to `<base>`, add a minimal one that runs `test_cmd` (or add the `pull_request` trigger to an existing workflow), in this same PR.
