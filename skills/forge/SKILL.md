@@ -40,7 +40,7 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `ensure_labels` (install/setup; idempotent)
 - `label_add <target> <label>`
 - `label_remove <target> <label>`
-- `comment_add <target> <body>`
+- `comment_add <target> <body-file>`
 - `comment_list <target>`
 - `ci_status <sha>`
 - `merge <pr> <expect_head>` (exit 3 = head moved, exit 1 = other failure; method from `merge_method`)
