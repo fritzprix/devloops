@@ -77,7 +77,7 @@ Invoking a loop skill with an interval (for example `worker-loop 10m` or `gateke
 
 - `approved`: Added by a human to mark an issue ready for workers. When adding it, also check that any forge `blocked-by` links are set on the issue. `list_issues` treats an issue as blocked when it has an open native `blocked-by` link or an open `#<N>` on a `Blocked-by: #N` line in the issue body, so dependencies can also be declared in the body (works on forges without a native dependency API).
 - `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).
-- `gatekeeper:approved` / `gatekeeper:changes-requested`: Display-only verdict labels synced by the gatekeeper when posting a verdict (the verdict comment marker remains the single source of truth).
+- `gatekeeper:approved` / `gatekeeper:changes-requested`: Display-only verdict labels synced by the gatekeeper when posting a verdict (the verdict comment marker remains the single source of truth). The worker removes `gatekeeper:approved` after a push or `update_pr` so the label cannot stay attached to a new, unreviewed head in `mode: high`.
 
 Create them on a new repo with `bash .agents/skills/forge/<forge>.sh ensure_labels` (see Install).
 

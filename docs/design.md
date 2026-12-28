@@ -24,7 +24,7 @@ forge (github|forgejo) - claim (local|git-ref) - mode (high|low) - test_cmd - co
 
 ## Labels / marker
 - 2 control labels: `approved` (a human adds it to an issue), `blocked:human` (excludes from the automated loops)
-- 2 display-only verdict labels (synced by the gatekeeper for human visibility; never read by loops as state): `gatekeeper:approved`, `gatekeeper:changes-requested`
+- 2 display-only verdict labels (synced by the gatekeeper for human visibility; never read by loops as state): `gatekeeper:approved`, `gatekeeper:changes-requested`. The worker removes `gatekeeper:approved` after every push or `update_pr` that moves `head_sha` or the body hash, so `mode: high` humans do not merge a stale unreviewed head.
 - 1 verdict comment marker (single source of truth): `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (finding id : consecutive unresolved count)
 - 1 stack marker (stacked PRs only, when `stack_prs: true`): `<!-- devloops:stack parent_pr=<P> parent_head=<sha> -->` in the stacked PR body; `<P>` = the parent PR number, `<sha>` = the parent head SHA the stacked branch was branched/restacked from. Updating `parent_head` on restack or removing the marker on promotion changes the body hash and triggers a fresh gatekeeper review. Max stack depth is 1.
   The `body_hash` helper computes `body=<hash>` (first 12 hex chars of the sha256 of the `get_pr` body, line endings normalized to `\n`, trailing whitespace removed).
