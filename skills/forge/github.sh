@@ -194,36 +194,37 @@ case "$subcmd" in
       open|merged|closed|all) ;;
       *) die "invalid state: $state (open|merged|closed|all)" ;;
     esac
+    # REST pulls has no "merged" state: fetch closed and keep merged_at.
+    rest_state="$state"
+    [[ "$state" == "merged" ]] && rest_state="closed"
+    map_prs='
+      sort_by(.number) | [.[] | {
+        number,
+        title,
+        head: .head.ref,
+        head_sha: .head.sha,
+        base: .base.ref,
+        draft: (.draft // false),
+        labels: [(.labels // [])[].name],
+        state: (if .merged_at != null then "merged" else (.state | ascii_downcase) end)
+      }]
+    '
     if [[ "$base" == *\* ]]; then
-      # Prefix mode (trailing `*`): `gh pr list --base` matches exact branch names only,
-      # so list every PR of this state and filter baseRefName client-side. Used for
+      # Prefix mode (trailing `*`): REST `base` matches exact branch names only,
+      # so list every PR of this state and filter base.ref client-side. Used for
       # stacked-PR discovery with the pattern `devloops/issue-*`.
       prefix="${base%\*}"
-      gh pr list --repo "$REPO" --state "$state" --limit 300 \
-        --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels,state \
-        | jq --arg p "$prefix" 'sort_by(.number) | [.[] | select(.baseRefName | startswith($p)) | {
-          number,
-          title,
-          head: .headRefName,
-          head_sha: .headRefOid,
-          base: .baseRefName,
-          draft: .isDraft,
-          labels: [.labels[].name],
-          state: (.state | ascii_downcase)
-        }]'
+      gh api --paginate "repos/$REPO/pulls?state=$rest_state&per_page=100" --jq '.[]' \
+        | jq -s --arg p "$prefix" --arg want "$state" '
+            map(select(.base.ref | startswith($p)))
+            | map(select($want != "merged" or .merged_at != null))
+            | '"$map_prs"
     else
-      gh pr list --repo "$REPO" --state "$state" --base "$base" --limit 100 \
-        --json number,title,headRefName,headRefOid,baseRefName,isDraft,labels,state \
-        | jq 'sort_by(.number) | [.[] | {
-          number,
-          title,
-          head: .headRefName,
-          head_sha: .headRefOid,
-          base: .baseRefName,
-          draft: .isDraft,
-          labels: [.labels[].name],
-          state: (.state | ascii_downcase)
-        }]'
+      encoded_base="$(jq -rn --arg b "$base" '$b | @uri')"
+      gh api --paginate "repos/$REPO/pulls?state=$rest_state&base=$encoded_base&per_page=100" --jq '.[]' \
+        | jq -s --arg want "$state" '
+            map(select($want != "merged" or .merged_at != null))
+            | '"$map_prs"
     fi
     ;;
 
@@ -350,7 +351,7 @@ case "$subcmd" in
     [[ $# -eq 1 ]] || die "usage: github.sh ci_status <sha>"
     sha="$1"
     status_json="$(gh api "repos/$REPO/commits/$sha/status")"
-    checks_json="$(gh api "repos/$REPO/commits/$sha/check-runs?per_page=100")"
+    checks_json="$(gh api --paginate "repos/$REPO/commits/$sha/check-runs?per_page=100" --jq '.check_runs[]' | jq -s '{check_runs: .}')"
     result="$(jq -n --argjson st "$status_json" --argjson ch "$checks_json" '
       ($ch.check_runs // []) as $raw |
       # Drop check suites where every run is skipped (empty/label-triggered runs),
