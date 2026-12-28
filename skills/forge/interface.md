@@ -125,8 +125,8 @@ Output:
 {"ok": true, "target": 12, "label": "gatekeeper:changes-requested"}
 ```
 
-### `comment_add <target> <body>`
-Appends a comment to issue or PR number `<target>`.
+### `comment_add <target> <body-file>`
+Appends a comment to issue or PR number `<target>`. The comment body is the contents of the file `<body-file>` (a path; no shell quoting limits), as `create_pr` and `update_pr` do.
 
 Output:
 ```json

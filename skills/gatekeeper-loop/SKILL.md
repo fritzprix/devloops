@@ -30,7 +30,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
 1. **Duplicate or superseded escalation (every tick, every target PR)**:
    - This step runs for every target PR every tick. It does not depend on the PR lacking a valid verdict, and it is not skipped when `ci_status` is `none`.
    - Use `list_prs <base> open` and `list_prs <base> merged` to find the other PR (for a stacked PR, also `list_prs devloops/issue-* open` to find sibling stacked PRs on the same parent branch).
-   - If a target PR duplicates, or is superseded by, another open or already-merged PR, and a routine rebase cannot resolve it, add `blocked:human` (`label_add <pr> blocked:human`), remove `gatekeeper:approved` if it is present (`label_remove <pr> gatekeeper:approved`), and post one short comment (`comment_add <pr>`; the comment must not start with a verdict marker) that names the other PR, describes the overlap, and asks the owner whether to close or reconcile this PR.
+   - If a target PR duplicates, or is superseded by, another open or already-merged PR, and a routine rebase cannot resolve it, add `blocked:human` (`label_add <pr> blocked:human`), remove `gatekeeper:approved` if it is present (`label_remove <pr> gatekeeper:approved`), write one short comment to a temp file, and post it with `comment_add <pr> <body-file>` (the comment must not start with a verdict marker). The comment names the other PR, describes the overlap, and asks the owner whether to close or reconcile this PR.
    - Never close the PR or the linked issue; the owner decides. A PR with `blocked:human` is no longer a target PR, so the steps below skip it.
 
 2. **Merge (`low` mode only)**:
@@ -38,7 +38,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - **Blocked-by hold**: before merging a PR, get the linked issue number `<N>` from `Closes #<N>` in the PR body (or from the branch `devloops/issue-<N>` if present) and check `<N>`'s `blocked` field in the `list_issues approved` output. If `blocked: true` (a confirmed open forge blocked-by dependency), skip merging this PR this tick: do not merge, do not add `blocked:human`, do not post a verdict. If `<N>` is not in the output, there is no confirmed open blocked-by; proceed normally. If the PR has no linked issue, proceed normally.
    - Take the oldest target PR with valid (current head and current body hash) verdict `result=approve`, `ci_status(head_sha)` = `pass`, and `mergeable: true`, and call `merge <pr> <head_sha>` (the script applies `merge_method`). Merge at most one PR per tick: the base branch moved, so other PRs need a fresh `mergeable` and CI result on the next tick.
    - Exit status `3` means the head moved: do nothing, the next tick handles it.
-   - Any other failure (exit `1`): `comment_add <pr>` with the failure reason (stderr; the comment must not start with a verdict marker), then `label_add <pr> blocked:human`. Do not retry with another merge method.
+   - Any other failure (exit `1`): write the failure reason (stderr) to a temp file and post it with `comment_add <pr> <body-file>` (the comment must not start with a verdict marker), then `label_add <pr> blocked:human`. Do not retry with another merge method.
    - In `high` mode, humans merge; skip this step.
 
 3. **Review every target PR without a valid verdict (current `head_sha` and current body hash)**:
@@ -58,7 +58,7 @@ Single-instance reviewer (phase 1: PR review only). Uses the `forge` skill scrip
    - Drop resolved findings.
    - Assign new IDs (`G1`, `G2`, ...; never reuse an id from any earlier verdict on this PR, take the highest id seen + 1) with count `1` to new findings (including missing Evidence/Tests, missing CI checks, test failure, and coverage failure).
    - Before posting, re-check `get_pr <pr>` `head_sha`; if the head moved while reviewing, skip posting and let the next tick review the new head.
-   - Post one comment via `comment_add <pr> <body>` containing:
+   - Write the comment body to a temp file and post it via `comment_add <pr> <body-file>` containing:
      - Marker: `<!-- devloops:verdict head=<sha> body=<hash> result=approve|changes findings=G1:3,G2:1 -->` (`findings=` is empty when `approve`).
      - One line per finding: `- [G1] path:line - text`.
    - Sync display-only verdict labels (the verdict marker remains the single source of truth; loops never read these labels for state):

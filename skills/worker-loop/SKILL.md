@@ -48,7 +48,7 @@ Repeat steps 1 -> 2 -> 3 in priority order until no valid item remains:
    - `claim pr-<N>`. Checkout its branch in a `git worktree`.
    - Read any owner comments posted after the verdict. Fix all findings (or, if a finding contradicts the source, issue scope, or project rules, decline it with a code-grounded reason in the summary comment as `- [G1] declined - <reason>`), and run `test_cmd` (and `coverage_cmd` against `coverage_min` when set).
    - For an Evidence or Tests finding: take the body from `get_pr`, fix the section, write it to a temp file, run `validate_pr_body.sh <body-file> <worktree-dir>` (this skill's directory) and fix every reported error, and call `update_pr <pr> <body-file>`. The new body changes the body hash, so the old verdict is no longer valid and the gatekeeper reviews again.
-   - Push (explicit lease), add a summary comment (`comment_add`), `release pr-<N> <token>`.
+   - Push (explicit lease), write a summary comment to a temp file and post it with `comment_add <pr> <body-file>`, `release pr-<N> <token>`.
 
 2. **PR with failing CI, merge conflict, or a stacked PR whose parent moved**:
    - Find a target PR where `ci_status(head_sha)` is `fail` or `none`, or `git merge-tree --write-tree origin/<base> <head_sha>` exits non-zero (the PR has a merge conflict), or — when `stack_prs: true` — a stacked PR whose parent PR state changed (promotion or restack below). For a stacked PR, `<base>` in the CI and conflict checks means the PR's own base branch (`devloops/issue-<A>`).

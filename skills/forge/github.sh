@@ -330,11 +330,14 @@ case "$subcmd" in
     ;;
 
   comment_add)
-    [[ $# -eq 2 ]] || die "usage: github.sh comment_add <target> <body>"
+    [[ $# -eq 2 ]] || die "usage: github.sh comment_add <target> <body-file>"
     target="$1"
     need_int "$target"
-    body="$2"
-    url="$(gh api -X POST "repos/$REPO/issues/$target/comments" -f "body=$body" --jq '.html_url')"
+    body_file="$2"
+    [[ -f "$body_file" && -r "$body_file" ]] || die "body file not readable: $body_file"
+    # -F body=@file reads the file verbatim so markdown, backticks, and newlines
+    # are not expanded by the shell (unlike -f body="$body").
+    url="$(gh api -X POST "repos/$REPO/issues/$target/comments" -F "body=@${body_file}" --jq '.html_url')"
     jq -n --argjson target "$target" --arg url "$url" '{ok: true, target: $target, url: $url}'
     ;;
 
