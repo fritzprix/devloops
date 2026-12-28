@@ -33,9 +33,23 @@ if [[ "$1" == "api" && "$2" == *"/status" ]]; then
   cat "${GH_STUB_STATUS:?}"
   exit 0
 fi
-if [[ "$1" == "api" && "$2" == *"/check-runs"* ]]; then
-  cat "${GH_STUB_CHECKS:?}"
-  exit 0
+if [[ "$1" == "api" ]]; then
+  paginate=0
+  path=""
+  for arg in "$@"; do
+    [[ "$arg" == "--paginate" ]] && paginate=1
+    if [[ "$arg" == repos/* ]]; then
+      path="$arg"
+    fi
+  done
+  if [[ "$path" == *"/check-runs"* ]]; then
+    if [[ "$paginate" -eq 1 ]]; then
+      jq -c '.check_runs[]' "${GH_STUB_CHECKS:?}"
+    else
+      jq -c '.check_runs[0:100][]' "${GH_STUB_CHECKS:?}"
+    fi
+    exit 0
+  fi
 fi
 printf 'stub gh: unexpected invocation: %s\n' "$*" >&2
 exit 1
@@ -134,6 +148,23 @@ if [[ $rc -ne 0 && "$calls" -eq 1 ]]; then
   pass "non-transient HTTP 404 fails immediately without retry"
 else
   fail "non-transient HTTP 404 check (rc=$rc, calls=$calls)"
+fi
+
+# 8. Failure on page 2 is still detected when check-runs are paginated
+printf '{"state":"pending","total_count":0}\n' >"$STATUS_FILE"
+jq -n '{
+  check_runs: (
+    [range(1; 101) | {id: ., name: ("ok-" + tostring), status: "completed", conclusion: "success", started_at: "2026-01-01T00:00:00Z", check_suite: {id: 1}}]
+    + [{id: 101, name: "late-fail", status: "completed", conclusion: "failure", started_at: "2026-01-01T00:00:00Z", check_suite: {id: 2}}]
+  )
+}' >"$CHECKS_FILE"
+echo 0 >"$FAIL_COUNT_FILE"
+: >"$CALLS_FILE"
+got="$(bash "$GITHUB_SH" ci_status abc123)"
+if [[ "$got" == '"fail"' ]] && grep -q -- '--paginate' "$CALLS_FILE"; then
+  pass "failing check on page 2 is detected as fail"
+else
+  fail "paginated check-runs failure (got=$got, calls=$(tr '\n' ' ' <"$CALLS_FILE"))"
 fi
 
 if [[ $failures -gt 0 ]]; then
