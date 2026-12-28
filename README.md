@@ -36,7 +36,7 @@ Install the devloops skills for me in the current workspace.
 
 1. Ensure Node.js/npx is available (install Node.js if missing). Run: npx skills add fritzprix/devloops --skill '*' -y. If that fails with SKILLS_PROMPT_REQUIRES_TTY or "Installation cancelled", rerun: npx skills add fritzprix/devloops --skill '*' -y --copy
 2. Read `forge` from `.devloops.yml` (default `github`). Install or fix remaining prerequisites (`bash`, `git`, `jq`, forge CLI) per `.agents/skills/forge/SKILL.md` (for `github`, run `gh auth status` and fix login or missing `workflow` scope; on Windows, run `.sh` scripts via Git Bash).
-3. If `.devloops.yml` does not exist at the repository root, inspect the repository (such as CI workflows and build manifests) to infer `test_cmd`, write `.devloops.yml` with the detected `test_cmd` and safe defaults (`forge: github`, `mode: high`), and include its contents in the final report for the user to review before committing.
+3. If `.devloops.yml` does not exist at the repository root, inspect the repository (such as CI workflows and build manifests) to infer `test_cmd`, write `.devloops.yml` with the detected `test_cmd` and safe defaults (`forge: github`, `mode: high`), and include its contents in the final report. If an existing CI workflow already runs that `test_cmd` on `pull_request` events and no `coverage_cmd` is configured, set `trust_ci: true` with a short comment that CI already runs `test_cmd`, so the gatekeeper does not re-run a heavy suite on a CI-green head. Tell the user to commit `.devloops.yml` to the repository (do not leave it untracked) so every worker, gatekeeper, and worktree reads the same config.
 4. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all four labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested.
 5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, feature-interview). Report install paths and each check; do not start any loop yet.
 ```
@@ -66,7 +66,7 @@ Invoking a loop skill with an interval (for example `worker-loop 10m` or `gateke
 | `test_cmd` | - | Test command run by worker and gatekeeper |
 | `coverage_cmd` | *(empty)* | Optional coverage command |
 | `coverage_min` | `80` | Minimum coverage percentage when `coverage_cmd` is set |
-| `trust_ci` | `false` | Opt-in: when `true`, the gatekeeper skips the local `test_cmd` run only when `ci_status(head_sha)` is `pass` and `coverage_cmd` is empty or omitted. Evidence verification and diff review always run |
+| `trust_ci` | `false` | Opt-in: when `true`, the gatekeeper skips the local `test_cmd` run only when `ci_status(head_sha)` is `pass` and `coverage_cmd` is empty or omitted. Evidence verification and diff review always run. When inferring `.devloops.yml`, set `trust_ci: true` if CI already runs `test_cmd` on `pull_request` and `coverage_cmd` is unset. Commit `.devloops.yml` so every loop reads the same file |
 | `stack_prs` | `false` | Opt-in: when `true`, the worker may start a blocked issue as a depth-1 stacked PR on its parent PR once that PR is gatekeeper-approved and CI-passing; stacked PRs carry a `<!-- devloops:stack ... -->` marker, are reviewed against their parent branch, and are promoted to the base branch (marker removed, `retarget_pr`) once the parent merges |
 | `stuck_rounds` | `10` | Consecutive rounds on a finding before `blocked:human` |
 | `claim_ttl_min` | `60` | Claim lock TTL in minutes |
