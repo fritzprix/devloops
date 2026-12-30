@@ -135,6 +135,17 @@ else
   fail "prefix mode gh call shape (got: $line)"
 fi
 
+# --- wildcard base: list_prs '*' open lists every open PR across all bases ---
+: >"$GH_LOG"
+out="$(bash "$GITHUB_SH" list_prs '*' open)"
+check "wildcard base keeps the open PRs of every base" 'map(.number)' '[1, 2, 3]' "$out"
+line="$(head -1 "$GH_LOG")"
+if [[ "$line" == *"state=open"* && "$line" != *"base="* ]]; then
+  pass "wildcard base paginates without a base query"
+else
+  fail "wildcard base gh call shape (got: $line)"
+fi
+
 # --- prefix mode with a merged state is passed through ---
 : >"$GH_LOG"
 out="$(bash "$GITHUB_SH" list_prs 'devloops/issue-*' merged)"

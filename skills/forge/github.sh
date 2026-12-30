@@ -176,13 +176,48 @@ case "$subcmd" in
         done | jq -s 'add // []'
       )"
     fi
-    jq --argjson open "$open_issues" --argjson deps "$deps_json" \
+    # linked_prs: the PRs that close each issue (state "open" or "merged"; PRs closed
+    # without merge are excluded), via batched GraphQL closedByPullRequestsReferences
+    # (up to 50 issues per request, `first: 20` PRs per issue, aliases i<issue number>).
+    # The whole lookup is skipped when no issues are listed, so the common empty case
+    # costs no extra API call. Workers use it to deduplicate issue -> PR without
+    # listing every merged PR of the repository (list_prs <base> merged noise).
+    linked_json="[]"
+    if [[ "$(jq 'length' <<<"$listed")" -gt 0 ]]; then
+      gq_owner="${REPO%%/*}"
+      gq_name="${REPO#*/}"
+      numbers_json="$(jq -c '[.[].number] | sort' <<<"$listed")"
+      n_issues="$(jq 'length' <<<"$numbers_json")"
+      i=0
+      while [[ $i -lt $n_issues ]]; do
+        chunk="$(jq -c ".[$i:$((i + 50))]" <<<"$numbers_json")"
+        fields=""
+        while read -r num; do
+          [[ -n "$num" ]] || continue
+          fields="${fields:+$fields }i${num}: issue(number: ${num}) { closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { nodes { number state headRefName baseRefName } } }"
+        done < <(jq -r '.[]' <<<"$chunk")
+        # One single-line query per batch: the gh stub in tests logs one line per call.
+        query="query { repository(owner: \"${gq_owner}\", name: \"${gq_name}\") { ${fields} } }"
+        part="$(gh api graphql -f query="$query" \
+          | jq -c '[.data.repository // {} | to_entries[]
+              | (.key | ltrimstr("i") | tonumber) as $issue
+              | (.value.closedByPullRequestsReferences.nodes // [])[]
+              | select(.state == "OPEN" or .state == "MERGED")
+              | {issue: $issue, number: .number,
+                 state: (if .state == "MERGED" then "merged" else "open" end),
+                 head: .headRefName, base: .baseRefName}]')"
+        linked_json="$(jq -c -n --argjson a "$linked_json" --argjson b "$part" '$a + $b')"
+        i=$((i + 50))
+      done
+    fi
+    jq --argjson open "$open_issues" --argjson deps "$deps_json" --argjson linked "$linked_json" \
       '[.[] | . as $it
           | ($it.body_refs | map(select(. as $r | $open | index($r)))) as $body_open
           | ($deps | map(select(.issue == $it.number and ((.state // "open") != "closed")) | .number)) as $native_open
           | {number, title, body, labels,
              blocked: ($it.native_blocked or ($body_open | length > 0)),
-             blocked_by: (($body_open + $native_open) | unique | sort)}]
+             blocked_by: (($body_open + $native_open) | unique | sort),
+             linked_prs: ($linked | map(select(.issue == $it.number) | {number, state, head, base}) | sort_by(.number))}]
        | sort_by(.number)' <<<"$listed"
     ;;
 
@@ -233,7 +268,7 @@ case "$subcmd" in
     pr="$1"
     need_int "$pr"
     gh pr view "$pr" --repo "$REPO" \
-      --json number,title,headRefName,headRefOid,baseRefName,isDraft,mergeable,body,labels \
+      --json number,title,headRefName,headRefOid,baseRefName,isDraft,mergeable,body,labels,state \
       | jq '{
           number,
           title,
@@ -242,6 +277,9 @@ case "$subcmd" in
           base: .baseRefName,
           draft: .isDraft,
           mergeable: (if .mergeable == "MERGEABLE" then true elif .mergeable == "CONFLICTING" then false else null end),
+          # Lowercased forge state (gh reports OPEN/CLOSED/MERGED in uppercase).
+          # Stacked-PR parent checks use get_pr <P> directly instead of list_prs.
+          state: (.state | ascii_downcase),
           body,
           labels: [.labels[].name]
         }'

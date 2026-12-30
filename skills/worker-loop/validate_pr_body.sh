@@ -3,26 +3,42 @@
 # create_pr/update_pr. Catches contract failures locally so the gatekeeper
 # never spends a review round on them:
 #   - body file is a readable, non-empty regular file
-#   - body contains a `Closes #<N>` reference
+#   - body contains a `Closes #<N>` reference (or `Fixes #<N>` / `Resolves #<N>`),
+#     unless --no-closes is passed (for updating existing PRs that have no
+#     linked issue, e.g. human-authored PRs handled by worker tick 1-2)
 #   - `## Evidence` section exists, carries at least one `path:line`
 #     (or `path:line-end`) reference, and every referenced path exists inside
 #     the worktree with line numbers within the file's real line count
 #   - `## Tests` section exists with non-whitespace content under it
 #
-# Usage: validate_pr_body.sh <body-file> <worktree-dir>
+# Usage: validate_pr_body.sh [--no-closes] <body-file> <worktree-dir>
 # Success: prints {"ok": true} on stdout, exit 0.
 # Failure: each reason on stderr, exit 1 (usage errors exit 2).
 set -euo pipefail
 
 PROG="validate_pr_body"
 
-if [[ $# -ne 2 ]]; then
-  printf '%s: usage: validate_pr_body.sh <body-file> <worktree-dir>\n' "$PROG" >&2
+require_closes=1
+positional=()
+for arg in "$@"; do
+  case "$arg" in
+    --no-closes) require_closes=0 ;;
+    --*)
+      printf '%s: unknown option: %s\n' "$PROG" "$arg" >&2
+      printf '%s: usage: validate_pr_body.sh [--no-closes] <body-file> <worktree-dir>\n' "$PROG" >&2
+      exit 2
+      ;;
+    *) positional+=("$arg") ;;
+  esac
+done
+
+if [[ ${#positional[@]} -ne 2 ]]; then
+  printf '%s: usage: validate_pr_body.sh [--no-closes] <body-file> <worktree-dir>\n' "$PROG" >&2
   exit 2
 fi
 
-body_file="$1"
-worktree_dir="$2"
+body_file="${positional[0]}"
+worktree_dir="${positional[1]}"
 
 fail() {
   printf '%s: %s\n' "$PROG" "$1" >&2
@@ -72,9 +88,9 @@ has_section() {
   grep -Eq "^##[[:space:]]+$1[[:space:]]*$" "$body_file"
 }
 
-# --- Closes #<N> ---
-if ! grep -Eqi 'closes:?[[:space:]]*#[0-9]+' "$body_file"; then
-  note "missing 'Closes #<N>' reference in body"
+# --- Closes/Fixes/Resolves #<N> (skipped with --no-closes) ---
+if ((require_closes)) && ! grep -Eqi '(closes|fixes|resolves):?[[:space:]]*#[0-9]+' "$body_file"; then
+  note "missing 'Closes #<N>' (or 'Fixes #<N>' / 'Resolves #<N>') reference in body"
 fi
 
 # --- Evidence section ---
