@@ -289,6 +289,91 @@ else
   fail "backtick/fenced refs (rc=$RC, out=$OUT, err=$ERR)"
 fi
 
+# 17. --no-closes accepts a body without any closing keyword
+cat >"$BODY" <<'EOF'
+## Evidence
+
+- src/app.rs:1
+
+## Tests
+
+- bash tests/validate_pr_body_test.sh
+EOF
+set +e
+OUT="$(bash "$VALIDATE" --no-closes "$BODY" "$WT" 2>"${STUB_DIR}/err.txt")"
+RC=$?
+ERR="$(cat "${STUB_DIR}/err.txt")"
+set -e
+if [[ "$RC" -eq 0 && "$OUT" == '{"ok": true}' ]]; then
+  pass "--no-closes accepts a body without a closing keyword"
+else
+  fail "--no-closes (rc=$RC, out=$OUT, err=$ERR)"
+fi
+
+# 18. --no-closes still enforces the Evidence and Tests sections
+cat >"$BODY" <<'EOF'
+just a body without any section
+EOF
+set +e
+OUT="$(bash "$VALIDATE" --no-closes "$BODY" "$WT" 2>"${STUB_DIR}/err.txt")"
+RC=$?
+ERR="$(cat "${STUB_DIR}/err.txt")"
+set -e
+if [[ "$RC" -ne 0 && "$ERR" == *"missing '## Evidence' section"* && "$ERR" == *"missing '## Tests' section"* ]]; then
+  pass "--no-closes still checks Evidence and Tests"
+else
+  fail "--no-closes section checks (rc=$RC, err=$ERR)"
+fi
+
+# 19. Fixes #<N> is accepted as a closing keyword
+cat >"$BODY" <<'EOF'
+Fixes #42
+
+## Evidence
+
+- src/app.rs:2
+
+## Tests
+
+- bash tests/validate_pr_body_test.sh
+EOF
+run_validate "$BODY" "$WT"
+if [[ "$RC" -eq 0 && "$OUT" == '{"ok": true}' ]]; then
+  pass "Fixes #<N> accepted"
+else
+  fail "Fixes (rc=$RC, out=$OUT, err=$ERR)"
+fi
+
+# 20. Resolves #<N> is accepted as a closing keyword
+cat >"$BODY" <<'EOF'
+Resolves #42
+
+## Evidence
+
+- src/app.rs:3
+
+## Tests
+
+- bash tests/validate_pr_body_test.sh
+EOF
+run_validate "$BODY" "$WT"
+if [[ "$RC" -eq 0 && "$OUT" == '{"ok": true}' ]]; then
+  pass "Resolves #<N> accepted"
+else
+  fail "Resolves (rc=$RC, out=$OUT, err=$ERR)"
+fi
+
+# 21. unknown option -> exit 2 (usage)
+set +e
+bash "$VALIDATE" --nope "$BODY" "$WT" >"${STUB_DIR}/err.txt" 2>&1
+opt_rc=$?
+set -e
+if [[ "$opt_rc" -eq 2 ]]; then
+  pass "unknown option exits 2"
+else
+  fail "unknown option (rc=$opt_rc)"
+fi
+
 if [[ "$failures" -gt 0 ]]; then
   printf 'validate_pr_body_test FAILED (%d failure(s))\n' "$failures" >&2
   exit 1

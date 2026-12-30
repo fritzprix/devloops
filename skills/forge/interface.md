@@ -17,17 +17,19 @@ Lists open issues carrying `<label>`, oldest first (ascending `number`). Pull re
 Output:
 ```json
 [
-  {"number": 1, "title": "Fix bug", "body": "...", "labels": ["approved"], "blocked": false, "blocked_by": []}
+  {"number": 1, "title": "Fix bug", "body": "...", "labels": ["approved"], "blocked": false, "blocked_by": [], "linked_prs": [{"number": 12, "state": "merged", "head": "devloops/issue-1", "base": "main"}]}
 ]
 ```
 `blocked` is `true` when the issue has at least one open native blocking dependency (blocked-by link) in the forge, or at least one open issue `#<N>` listed on a `Blocked-by:` (or `Blocked by:`) line in its body, `false` otherwise. Closed blockers (native or `#<N>` references) do not make `blocked` true. Body `#<N>` references are checked against all open issues in the repository, not only issues carrying `<label>`, so an unapproved open blocker still blocks.
 
 `blocked_by` is the sorted, deduplicated array of open blocker issue numbers (kept for backward compatibility alongside `blocked`). It merges two sources: body `Blocked-by:` references that resolve to an open issue, and the numbers of native blocked-by links (fetched from the forge dependencies endpoint for issues whose summary reports an open native blocker; entries the endpoint reports as closed are excluded). An issue can be `blocked: true` with an empty `blocked_by` when the forge reports an open native blocker count but the dependencies endpoint returns no open blocker number. Stacked-PR eligibility in `worker-loop` requires `blocked_by` to hold exactly one number.
 
+`linked_prs` lists the pull requests that close the issue, ascending `number`: `{"number": N, "state": "open"|"merged", "head": "<branch>", "base": "<branch>"}`. Populated via batched GraphQL `closedByPullRequestsReferences(first: 20, includeClosedPrs: true)` (up to 50 issues per request; PRs closed without merge are excluded; the lookup is skipped entirely when no open issues carry the label, so `linked_prs` is `[]` for every entry). Workers use it to skip issues that already have an open or merged closing PR, instead of listing every merged PR of the repository.
+
 ### `list_prs <base> [open|merged|closed|all]`
 Lists PRs targeting branch `<base>`, oldest first (ascending `number`). The optional second argument selects the state; the default is `open`. `closed` includes merged PRs and PRs closed without merge; use the `state` field to tell them apart. Use `merged` to find an issue whose `devloops/issue-<N>` PR is already merged.
 
-When `<base>` ends with `*`, it is a branch-name prefix: every PR of the selected state is listed and only those whose base branch starts with the prefix (the part before `*`) are kept. This is the stacked-PR discovery mode, e.g. `list_prs devloops/issue-* open` lists all open PRs whose base is a `devloops/issue-*` branch.
+When `<base>` ends with `*`, it is a branch-name prefix: every PR of the selected state is listed and only those whose base branch starts with the prefix (the part before `*`) are kept. This is the stacked-PR discovery mode, e.g. `list_prs devloops/issue-* open` lists all open PRs whose base is a `devloops/issue-*` branch. `<base>` = `*` alone (empty prefix) lists PRs of the selected state across all bases, e.g. `list_prs '*' open` lists every open PR of the repository.
 
 Output:
 ```json
@@ -48,7 +50,7 @@ Output:
 
 ### `get_pr <pr>`
 Returns details for PR `<pr>`.
-`mergeable` is `true`, `false`, or `null` (when the forge has not yet computed mergeability).
+`mergeable` is `true`, `false`, or `null` (when the forge has not yet computed mergeability). `state` is the lowercased PR state: `"open"`, `"merged"`, or `"closed"`. Stacked-PR parent checks call `get_pr <parent_pr>` directly and read `state` instead of listing PRs.
 
 Output:
 ```json
@@ -60,6 +62,7 @@ Output:
   "base": "main",
   "draft": false,
   "mergeable": true,
+  "state": "open",
   "body": "Closes #1\n...",
   "labels": []
 }
