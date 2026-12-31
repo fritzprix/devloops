@@ -5,7 +5,7 @@ description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (s
 
 # forge
 
-Shared forge adapter used by `worker-loop`, `gatekeeper-loop`, and `project-interview`.
+Shared forge adapter used by `worker-loop`, `gatekeeper-loop`, `project-interview`, and `orchestrator-loop`.
 Kept as a skill so `npx skills add` installs it alongside the loop skills.
 
 ## Script Selection

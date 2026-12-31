@@ -14,7 +14,7 @@ npx skills add fritzprix/devloops --skill '*' -y
 bash .agents/skills/forge/github.sh ensure_labels
 ```
 
-The first command installs all five skills (`forge`, `worker-loop`, `gatekeeper-loop`, `feature-interview`, `project-interview`) under `.agents/skills/` and records them in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
+The first command installs all six skills (`forge`, `worker-loop`, `gatekeeper-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`) under `.agents/skills/` and records them in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
 
 ### Claude Code plugin
 
@@ -25,7 +25,7 @@ Claude Code users can install the skills as a plugin instead of `npx skills add`
 /plugin install devloops@devloops
 ```
 
-Run the interview skills with `/devloops:project-interview [brief idea or change]` or `/devloops:feature-interview <brief request>`, and invoke the loops manually with `/devloops:worker-loop` or `/devloops:gatekeeper-loop`, or on a schedule through the host scheduler (for example `/devloops:worker-loop 10m`, or `/loop 10m /devloops:worker-loop` on hosts that have a `/loop` skill). Plugin installs skip the tick-start `npx skills add` sync, so no duplicate copies land under `.agents/skills/`.
+Run the interview skills with `/devloops:project-interview [brief idea or change]` or `/devloops:feature-interview <brief request>`, and invoke the loops manually with `/devloops:worker-loop`, `/devloops:gatekeeper-loop`, or `/devloops:orchestrator-loop`, or on a schedule through the host scheduler (for example `/devloops:worker-loop 10m`, `/devloops:orchestrator-loop 30m`, or `/loop 10m /devloops:worker-loop` on hosts that have a `/loop` skill). Plugin installs skip the tick-start `npx skills add` sync, so no duplicate copies land under `.agents/skills/`.
 
 ### Agent instruction (copy-paste)
 
@@ -38,7 +38,7 @@ Install the devloops skills for me in the current workspace.
 2. Read `forge` from `.devloops.yml` (default `github`). Install or fix remaining prerequisites (`bash`, `git`, `jq`, forge CLI) per `.agents/skills/forge/SKILL.md` (for `github`, run `gh auth status` and fix login or missing `workflow` scope; on Windows, run `.sh` scripts via Git Bash).
 3. If `.devloops.yml` does not exist at the repository root, inspect the repository (such as CI workflows and build manifests) to infer `test_cmd`, write `.devloops.yml` with the detected `test_cmd` and safe defaults (`forge: github`, `mode: high`), and include its contents in the final report. If an existing CI workflow already runs that `test_cmd` on `pull_request` events and no `coverage_cmd` is configured, set `trust_ci: true` with a short comment that CI already runs `test_cmd`, so the gatekeeper does not re-run a heavy suite on a CI-green head. Tell the user to commit `.devloops.yml` to the repository (do not leave it untracked) so every worker, gatekeeper, and worktree reads the same config.
 4. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all four labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested.
-5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, feature-interview, project-interview). Report install paths and each check; do not start any loop yet.
+5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, feature-interview, project-interview, orchestrator-loop). Report install paths and each check; do not start any loop yet.
 ```
 
 ### Update
@@ -54,8 +54,9 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
 - `skills/feature-interview`: User-facing interactive spec interview (`feature-interview <brief request>`) that turns a rough idea into SSOT documents (`SPEC.md`, `DESIGN.md`, `MILESTONES.md`, `README.md`). Purely in-repo: no forge calls, works without a git remote.
 - `skills/project-interview`: User-facing interactive project bootstrap & spec-change interview (`project-interview [brief idea or change]`) that detects existing `spec.md`/`milestone.md`, generates git-tracked root artifacts (`spec.md`, `milestone.md`, `AGENTS.md`, `REVIEW_RUBRIC.md`, `.devloops.yml`, `.gitignore`) and optional minimal scaffolding, and registers 1st-milestone WBS items as forge issues.
+- `skills/orchestrator-loop`: Multi-project orchestrator (`orchestrator-loop [interval|stop]`) that runs a harness delegation spike, maintains `orchestrator.json`, allocates worker/gatekeeper threads across repositories by `min`/`max` and backlog count, releases idle threads, runs bottleneck postmortems, and reports portfolio status each tick.
 
-Invoking a loop skill with an interval (for example `worker-loop 10m` or `gatekeeper-loop 10m`) registers a recurring schedule in the host agent's scheduler first and then runs one tick; calling it without an interval runs a single tick; `worker-loop stop` or `gatekeeper-loop stop` cancels the recurring schedule. Unlike the loop skills, `feature-interview` and `project-interview` are one-shot and interactive: each invocation runs a single interview and registers no schedule.
+Invoking a loop skill with an interval (for example `worker-loop 10m`, `gatekeeper-loop 10m`, or `orchestrator-loop 30m`) registers a recurring schedule in the host agent's scheduler first and then runs one tick; calling it without an interval runs a single tick (or setup/update interview for `orchestrator-loop`); `worker-loop stop`, `gatekeeper-loop stop`, or `orchestrator-loop stop` cancels the recurring schedule. Unlike the loop skills, `feature-interview` and `project-interview` are one-shot and interactive: each invocation runs a single interview and registers no schedule.
 
 ## Configuration (`.devloops.yml`)
 
