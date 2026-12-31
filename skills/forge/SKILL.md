@@ -1,11 +1,11 @@
 ---
 name: forge
-description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 13 JSON subcommands.
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 14 remote forge operations and 1 local helper (15 JSON subcommands).
 ---
 
 # forge
 
-Shared forge adapter used by `worker-loop` and `gatekeeper-loop`.
+Shared forge adapter used by `worker-loop`, `gatekeeper-loop`, and `project-interview`.
 Kept as a skill so `npx skills add` installs it alongside the loop skills.
 
 ## Script Selection
@@ -31,6 +31,7 @@ Run from the target repository's working directory. The repo is derived from `gi
 
 See `interface.md` in this directory for exact arguments and JSON outputs:
 - `list_issues <label>`
+- `create_issue <title> <body-file>`
 - `list_prs <base> [open|merged|closed|all]` (trailing `*` in `<base>` = branch-name prefix mode)
 - `get_pr <pr>`
 - `create_pr <base> <head> <title> <body-file>`

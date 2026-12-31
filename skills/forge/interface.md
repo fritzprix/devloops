@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 13 remote forge operations + 1 local helper (body_hash).
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 14 remote forge operations + 1 local helper (body_hash).
 
 ## Conventions
 
@@ -25,6 +25,14 @@ Output:
 `blocked_by` is the sorted, deduplicated array of open blocker issue numbers (kept for backward compatibility alongside `blocked`). It merges two sources: body `Blocked-by:` references that resolve to an open issue, and the numbers of native blocked-by links (fetched from the forge dependencies endpoint for issues whose summary reports an open native blocker; entries the endpoint reports as closed are excluded). An issue can be `blocked: true` with an empty `blocked_by` when the forge reports an open native blocker count but the dependencies endpoint returns no open blocker number. Stacked-PR eligibility in `worker-loop` requires `blocked_by` to hold exactly one number.
 
 `linked_prs` lists the pull requests that close the issue, ascending `number`: `{"number": N, "state": "open"|"merged", "head": "<branch>", "base": "<branch>"}`. Populated via batched GraphQL `closedByPullRequestsReferences(first: 20, includeClosedPrs: true)` (up to 50 issues per request; PRs closed without merge are excluded; the lookup is skipped entirely when no open issues carry the label, so `linked_prs` is `[]` for every entry). Workers use it to skip issues that already have an open or merged closing PR, instead of listing every merged PR of the repository.
+
+### `create_issue <title> <body-file>`
+Creates an issue with title `<title>`. The issue body is the contents of the file `<body-file>` (a path; no shell quoting limits), as `create_pr` and `update_pr` do.
+
+Output:
+```json
+{"number": 12, "url": "https://github.com/owner/repo/issues/12"}
+```
 
 ### `list_prs <base> [open|merged|closed|all]`
 Lists PRs targeting branch `<base>`, oldest first (ascending `number`). The optional second argument selects the state; the default is `open`. `closed` includes merged PRs and PRs closed without merge; use the `state` field to tell them apart. Use `merged` to find an issue whose `devloops/issue-<N>` PR is already merged.

@@ -292,6 +292,18 @@ case "$subcmd" in
     jq -n --arg h "$(body_hash "$body")" '$h'
     ;;
 
+  create_issue)
+    [[ $# -eq 2 ]] || die "usage: github.sh create_issue <title> <body-file>"
+    title="$1"
+    body_file="$2"
+    [[ -n "$title" ]] || die "empty issue title"
+    [[ -f "$body_file" && -r "$body_file" ]] || die "body file not readable: $body_file"
+    url="$(gh issue create --repo "$REPO" --title "$title" --body-file "$body_file")"
+    number="${url##*/}"
+    [[ "$number" =~ ^[0-9]+$ ]] || die "unexpected issue url from gh: $url"
+    jq -n --arg url "$url" --argjson number "$number" '{number: $number, url: $url}'
+    ;;
+
   create_pr)
     [[ $# -eq 4 ]] || die "usage: github.sh create_pr <base> <head> <title> <body-file>"
     base="$1"
