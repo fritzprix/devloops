@@ -351,3 +351,12 @@ When `postmortem.enabled` is `true`, inspect recent tick history and current for
   ]
 }
 ```
+
+## Event emission (event bus, Phase 3)
+
+The orchestrator emits the two events its auditor/resume flows own, so `devloops-watch` (central mode) and the project loops react immediately (design §6.2). Emission is **best-effort**: a failing `emit_event.sh` call must never fail the tick. Script path: `skills/events/emit_event.sh` in this repo, `.agents/skills/events/emit_event.sh` in installed layouts. The cron loop stays as the slow fallback (30m–60m for remote human forge actions — see `skills/events/SKILL.md`).
+
+| Transition | Event | Invocation |
+| --- | --- | --- |
+| Auditor confirms a Tier 1/Tier 2 violation and files the audit issue (halt) | `audit_alert` | `emit_event.sh audit_alert --actor orchestrator --project <name> --target-kind issue --target-num <audit issue N> --meta '{"project":"<name>"}'` (run from the orchestrator repo; `--project <name>` keeps the event attributable to the affected project when its own bus is unreachable) |
+| Auto-resume fires: `paused_by_audit` cleared after the human closed the audit issue or removed `blocked:human` | `human_unblocked` | `emit_event.sh human_unblocked --actor orchestrator --project <name> --target-kind issue --target-num <audit issue N>` |
