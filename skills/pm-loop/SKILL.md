@@ -47,3 +47,12 @@ Single-instance PM per project (phase 1: draft-issue lifecycle and backlog maint
 5. **Milestone completion**: when every issue of the current milestone is closed, update `milestone.md` progress (the only permitted repository-doc write; direct commit on the base branch or a lightweight PR), then design the next milestone sprint as new `draft` issues (continue with step 4).
 6. **CI/CD & security diagnostics (issue-only)**: inspect CI workflows, dependency manifests, and security-relevant paths for gaps (missing or weak CI, coverage gaps, vulnerable dependencies). Each finding becomes one `draft` issue with evidence (`file:line` or workflow path) and acceptance criteria. Never fix anything directly.
 7. Report one short tick summary (drafted / answered / promoted / skipped counts, guardrail warnings, milestone state) and exit.
+## Event emission (event bus, Phase 3)
+
+After completing each state transition below, append one event to the local event bus so `devloops-watch` can wake coupled roles immediately (design §6.2). Emission is **best-effort**: a failing `emit_event.sh` call must never fail the tick. Script path: `skills/events/emit_event.sh` in this repo, `.agents/skills/events/emit_event.sh` in installed layouts. The cron loop stays as the slow fallback (30m–60m for remote human forge actions — see `skills/events/SKILL.md`).
+
+| Transition | Event | Invocation |
+| --- | --- | --- |
+| Draft issue created (step 4 backlog maintenance) | `issue_drafted` | `emit_event.sh issue_drafted --actor pm --target-kind issue --target-num <N>` |
+| `request-followup` answered (step 2, after `update_issue` + labels) | `issue_pm_done` | `emit_event.sh issue_pm_done --actor pm --target-kind issue --target-num <N>` |
+| Issue promoted to `approved` (`mode: low`, step 3) | `issue_approved` | `emit_event.sh issue_approved --actor pm --target-kind issue --target-num <N>` |

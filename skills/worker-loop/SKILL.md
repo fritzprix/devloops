@@ -99,3 +99,14 @@ Repeat steps 1 -> 2 -> 3 -> 4 in priority order until no valid item remains:
    - Findings: post one comment via `comment_add <issue> <body-file>` whose first line is the marker with `result=followup`, then one `- [Q<k>] ...` question per line; `label_add <issue> request-followup` and `label_remove <issue> accepted` (both idempotent).
    - No findings: post one comment whose first line is the marker with `result=accepted` and a one-line confirmation; `label_add <issue> accepted` (idempotent). Never remove `request-followup` here: removal is exclusive to `pm-loop` step 2, because the other reviewer may have placed that label in parallel and only the PM's answer resolves it.
    - Stuck check: when your `role=worker` `result=followup` marker count reaches `issue_stuck_rounds` (default 3) without an `accepted` marker on the current body hash, call `label_add <issue> blocked:human` and post one short summary comment naming the unresolved questions (that comment must not start with a marker). Never ask beyond the stuck threshold; the human decides.
+## Event emission (event bus, Phase 3)
+
+After completing each state transition below, append one event to the local event bus so `devloops-watch` can wake coupled roles immediately (design §6.2). Emission is **best-effort**: a failing `emit_event.sh` call must never fail the tick. Script path: `skills/events/emit_event.sh` in this repo, `.agents/skills/events/emit_event.sh` in installed layouts. The cron loop stays as the slow fallback (30m–60m for remote human forge actions — see `skills/events/SKILL.md`).
+
+| Transition | Event | Invocation |
+| --- | --- | --- |
+| PR created (step 3 `create_pr`) | `pr_created` | `emit_event.sh pr_created --actor worker --target-kind pr --target-num <N> --head-sha <head_sha>` |
+| PR body/branch updated (step 1/2 `update_pr` or push) | `pr_updated` | `emit_event.sh pr_updated --actor worker --target-kind pr --target-num <N> --head-sha <new head_sha>` |
+| Draft issue review posted `result=accepted` (step 4) | `issue_accepted` | `emit_event.sh issue_accepted --actor worker --target-kind issue --target-num <N>` |
+| Draft issue review posted `result=followup` (step 4) | `issue_followup` | `emit_event.sh issue_followup --actor worker --target-kind issue --target-num <N>` |
+| Tick found no actionable work for this repo (steps 1-4 empty) | `backlog_empty` | `emit_event.sh backlog_empty --actor worker` |

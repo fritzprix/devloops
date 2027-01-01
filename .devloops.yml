@@ -4,7 +4,7 @@ forge: github          # github | forgejo (forgejo is a stub in phase 1)
 claim: local           # local | git-ref (git-ref is a stub in phase 1)
 mode: high             # high (human merges) | low (gatekeeper merges approved PRs)
 
-test_cmd: "bash tests/claim_test.sh && bash tests/ensure_labels_test.sh && bash tests/list_issues_test.sh && bash tests/create_issue_test.sh && bash tests/update_issue_test.sh && bash tests/close_issue_test.sh && bash tests/create_pr_test.sh && bash tests/comment_add_test.sh && bash tests/retarget_pr_test.sh && bash tests/list_prs_test.sh && bash tests/validate_pr_body_test.sh && bash tests/ci_status_test.sh && bash tests/issue_review_test.sh && bash tests/merge_test.sh && bash tests/orchestrator_schema_test.sh"   # command run by worker and gatekeeper in their worktree
+test_cmd: "bash tests/claim_test.sh && bash tests/ensure_labels_test.sh && bash tests/list_issues_test.sh && bash tests/create_issue_test.sh && bash tests/update_issue_test.sh && bash tests/close_issue_test.sh && bash tests/create_pr_test.sh && bash tests/comment_add_test.sh && bash tests/retarget_pr_test.sh && bash tests/list_prs_test.sh && bash tests/validate_pr_body_test.sh && bash tests/ci_status_test.sh && bash tests/issue_review_test.sh && bash tests/merge_test.sh && bash tests/orchestrator_schema_test.sh && bash tests/emit_event_test.sh && bash tests/devloops_watch_test.sh"   # command run by worker and gatekeeper in their worktree
 coverage_cmd: ""       # optional; omit or leave empty to skip coverage check
 coverage_min: 80       # minimum coverage percentage when coverage_cmd is set
 trust_ci: false        # opt-in; when true, gatekeeper skips the local test_cmd run only when ci_status(head) is pass and coverage_cmd is unset
@@ -17,3 +17,11 @@ claim_ttl_min: 15      # minutes before a claim expires; a background heartbeat 
 gatekeeper_user: ""    # login whose verdict comments count; empty = the forge account the loops run as
 merge_method: merge    # merge | squash | rebase (low mode merge; no automatic fallback)
 skills_ref: ""         # optional branch, tag, or commit of fritzprix/devloops to pin (e.g. dev/0.2.0, v0.2.0); empty = preserve skills-lock.json ref or default branch
+
+# --- event bus (designs/v2.5/design.md §6; opt-in) ---
+events_enabled: false        # opt-in gate: when false, devloops-watch refuses to route events
+watcher_debounce_ms: 2000    # coalescing window for bursty events before dispatch
+watch_subscriptions: ""      # comma-separated event types this repo subscribes to; empty = all catalog types
+wake_callback_worker: ""     # trusted callback template for the worker role (placeholders: {project_path} {role} {model} {event_type} {target_number}); empty = log-only
+wake_callback_gatekeeper: "" # trusted callback template for the gatekeeper role
+wake_callback_pm: ""         # trusted callback template for the pm role
