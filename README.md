@@ -21,6 +21,8 @@ bash .agents/skills/forge/github.sh ensure_labels
 
 The first command installs all eight skills (`forge`, `worker-loop`, `gatekeeper-loop`, `pm-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`, `events`) under `.agents/skills/` and records them (including `"ref"` when `#<ref>` is specified) in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all ten devloops labels (the four core labels plus the six V2.5 draft-lifecycle labels `draft`, `validated`, `accepted`, `request-followup`, `pm:done`, `audit:blocker`), then verify skills with `npx skills list`.
 
+Installation only installs skills and labels — it never starts a loop or the `orchestrator-loop` setup interview. To configure the orchestrator, invoke `orchestrator-loop` separately (or ask for it explicitly during installation) and complete its interview through the Decision Gate, which writes `orchestrator.json`, before stopping.
+
 ### Claude Code plugin
 
 Claude Code users can install the skills as a plugin instead of `npx skills add`:
@@ -43,7 +45,7 @@ Install the devloops skills for me in the current workspace.
 2. Read `forge` from `.devloops.yml` (default `github`). Install or fix remaining prerequisites (`bash`, `git`, `jq`, forge CLI) per `.agents/skills/forge/SKILL.md` (for `github`, run `gh auth status` and fix login or missing `workflow` scope; on Windows, run `.sh` scripts via Git Bash).
 3. If `.devloops.yml` does not exist at the repository root, inspect the repository (such as CI workflows and build manifests) to infer `test_cmd`, write `.devloops.yml` with the detected `test_cmd` and safe defaults (`forge: github`, `mode: high`), and include its contents in the final report. If an existing CI workflow already runs that `test_cmd` on `pull_request` events and no `coverage_cmd` is configured, set `trust_ci: true` with a short comment that CI already runs `test_cmd`, so the gatekeeper does not re-run a heavy suite on a CI-green head. Tell the user to commit `.devloops.yml` to the repository (do not leave it untracked) so every worker, gatekeeper, and worktree reads the same config.
 4. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all ten labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested, draft, validated, accepted, request-followup, pm:done, audit:blocker.
-5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, pm-loop, feature-interview, project-interview, orchestrator-loop, events). Report install paths and each check; do not start any loop yet.
+5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, pm-loop, feature-interview, project-interview, orchestrator-loop, events). Report install paths and each check; do not start any loop and do not begin the `orchestrator-loop` setup interview — installation ends here. If the user explicitly asks to configure the orchestrator during installation, run the `orchestrator-loop` interview to completion (Decision Gate, write `orchestrator.json`) before stopping.
 ```
 
 ### Update & Version Pinning
