@@ -66,7 +66,7 @@ fail() {
 export GH_STUB_LOG="$GH_LOG"
 export PATH="${STUB_DIR}:${PATH}"
 
-expected_sorted='["approved","blocked:human","gatekeeper:approved","gatekeeper:changes-requested"]'
+expected_sorted='["accepted","approved","audit:blocker","blocked:human","draft","gatekeeper:approved","gatekeeper:changes-requested","pm:done","request-followup","validated"]'
 
 out="$(bash "$GITHUB_SH" ensure_labels)"
 if [[ "$(jq -c . <<<"$out")" == "$(jq -c . <<<"{\"ok\": true, \"labels\": $expected_sorted}")" ]]; then
@@ -76,17 +76,23 @@ else
 fi
 
 mapfile -t log_lines <"$GH_LOG"
-if [[ "${#log_lines[@]}" -eq 4 ]]; then
-  pass "ensure_labels invokes gh label create four times"
+if [[ "${#log_lines[@]}" -eq 10 ]]; then
+  pass "ensure_labels invokes gh label create ten times"
 else
-  fail "ensure_labels gh call count (got ${#log_lines[@]}, want 4)"
+  fail "ensure_labels gh call count (got ${#log_lines[@]}, want 10)"
 fi
 
 for want in \
   'create|approved|test-owner/test-repo|1' \
   'create|blocked:human|test-owner/test-repo|1' \
   'create|gatekeeper:approved|test-owner/test-repo|1' \
-  'create|gatekeeper:changes-requested|test-owner/test-repo|1'
+  'create|gatekeeper:changes-requested|test-owner/test-repo|1' \
+  'create|draft|test-owner/test-repo|1' \
+  'create|validated|test-owner/test-repo|1' \
+  'create|accepted|test-owner/test-repo|1' \
+  'create|request-followup|test-owner/test-repo|1' \
+  'create|pm:done|test-owner/test-repo|1' \
+  'create|audit:blocker|test-owner/test-repo|1'
 do
   found=0
   for line in "${log_lines[@]}"; do

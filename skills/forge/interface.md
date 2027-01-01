@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 14 remote forge operations + 1 local helper (body_hash).
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 14 remote forge operations + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`).
 
 ## Conventions
 
@@ -85,6 +85,31 @@ Output:
 "3f9c1a7b2e4d"
 ```
 
+### `issue_body_hash <list_issues-json-file|-> <issue-number>`
+Helper, not a forge operation (local only, no network). Computes the body hash for the issue-review marker (V2.5 draft-issue verification, `designs/v2.5/design.md` §4.2): save the output of `list_issues <label>` to a file (or pipe it with `-`) and call it with the issue number. Uses the exact same hash definition as `body_hash` (one definition, reused): line endings normalized, trailing whitespace removed, first 12 hex characters of the SHA-256 of the issue body. Fails (exit `1`) when the JSON is invalid or the issue number is not present. Callers always use this helper, never their own hashing; a PM body edit changes the hash and invalidates earlier `validated`/`accepted`/`followup` markers.
+
+Output:
+```json
+"3f9c1a7b2e4d"
+```
+
+### `issue_review <comment_list-json-file|->`
+Helper, not a forge operation (local only, no network). Parses the issue-review markers out of the output of `comment_list <issue>` (file or `-` = stdin) and prints the raw facts as one JSON array, chronological order preserved:
+
+```json
+[
+  {"id": 123456789, "author": "octocat", "role": "gatekeeper", "body_hash": "3f9c1a7b2e4d", "result": "validated", "round": 1}
+]
+```
+
+A marker only counts when it is the entire first line of the comment body and matches the grammar exactly (single spaces, fixed attribute order):
+
+```
+<!-- devloops:issue-review role=gatekeeper|worker body=<12-hex> result=validated|accepted|followup round=<positive-int> -->
+```
+
+Quoted, indented, fenced, off-first-line, or malformed markers are ignored. `issue_review` reports facts only: author validity (`gatekeeper_user` for `role=gatekeeper`, the running forge account for `role=worker`) and body-hash validity (must equal the current issue body hash from `issue_body_hash`) are judged by the callers, exactly like verdict markers. The latest valid marker per role wins; a changed body hash invalidates all earlier markers.
+
 ### `create_pr <base> <head> <title> <body-file>`
 Creates a PR from `<head>` into `<base>`. The PR body is the contents of the file `<body-file>` (a path; no shell quoting limits), as `update_pr` does.
 
@@ -110,13 +135,13 @@ Output:
 ```
 
 ### `ensure_labels`
-Creates the four devloops labels on the repository if they do not exist, or updates them idempotently if they do. Run once during install so humans can pick `approved` in the forge UI and `label_add` succeeds on a fresh repo.
+Creates the devloops labels on the repository if they do not exist, or updates them idempotently if they do. Run once during install so humans can pick `approved` in the forge UI and `label_add` succeeds on a fresh repo.
 
-Labels: `approved`, `blocked:human`, `gatekeeper:approved`, `gatekeeper:changes-requested`.
+Labels: the four core labels `approved`, `blocked:human`, `gatekeeper:approved`, `gatekeeper:changes-requested`, plus the six V2.5 draft-issue lifecycle labels (`designs/v2.5/design.md` §4.2, used by `pm-loop` and the adversarial draft-issue verification in worker/gatekeeper): `draft`, `validated`, `accepted`, `request-followup`, `pm:done`, `audit:blocker`.
 
 Output:
 ```json
-{"ok": true, "labels": ["approved", "blocked:human", "gatekeeper:approved", "gatekeeper:changes-requested"]}
+{"ok": true, "labels": ["accepted", "approved", "audit:blocker", "blocked:human", "draft", "gatekeeper:approved", "gatekeeper:changes-requested", "pm:done", "request-followup", "validated"]}
 ```
 The `labels` array is sorted by name.
 
@@ -145,7 +170,7 @@ Output:
 ```
 
 ### `comment_list <target>`
-Lists comments on issue or PR number `<target>` in chronological order. `author` is the account login of the commenter (never empty for a normal account). Callers use it to accept verdict markers only from `gatekeeper_user`.
+Lists comments on issue or PR number `<target>` in chronological order. `author` is the account login of the commenter (never empty for a normal account). Callers use it to accept verdict markers only from `gatekeeper_user`, and to parse issue-review markers (V2.5) with the `issue_review` helper, accepting them only from the respective reviewing role/account.
 
 Output:
 ```json

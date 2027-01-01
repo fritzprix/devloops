@@ -19,7 +19,7 @@ npx skills add fritzprix/devloops#dev/0.2.0 --skill '*' -y
 bash .agents/skills/forge/github.sh ensure_labels
 ```
 
-The first command installs all six skills (`forge`, `worker-loop`, `gatekeeper-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`) under `.agents/skills/` and records them (including `"ref"` when `#<ref>` is specified) in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
+The first command installs all seven skills (`forge`, `worker-loop`, `gatekeeper-loop`, `pm-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`) under `.agents/skills/` and records them (including `"ref"` when `#<ref>` is specified) in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all ten devloops labels (the four core labels plus the six V2.5 draft-lifecycle labels `draft`, `validated`, `accepted`, `request-followup`, `pm:done`, `audit:blocker`), then verify skills with `npx skills list`.
 
 ### Claude Code plugin
 
@@ -30,7 +30,7 @@ Claude Code users can install the skills as a plugin instead of `npx skills add`
 /plugin install devloops@devloops
 ```
 
-Run the interview skills with `/devloops:project-interview [brief idea or change]` or `/devloops:feature-interview <brief request>`, and invoke the loops manually with `/devloops:worker-loop`, `/devloops:gatekeeper-loop`, or `/devloops:orchestrator-loop`, or on a schedule through the host scheduler (for example `/devloops:worker-loop 10m`, `/devloops:orchestrator-loop 30m`, or `/loop 10m /devloops:worker-loop` on hosts that have a `/loop` skill). Plugin installs skip the tick-start `npx skills add` sync, so no duplicate copies land under `.agents/skills/`.
+Run the interview skills with `/devloops:project-interview [brief idea or change]` or `/devloops:feature-interview <brief request>`, and invoke the loops manually with `/devloops:worker-loop`, `/devloops:gatekeeper-loop`, `/devloops:pm-loop`, or `/devloops:orchestrator-loop`, or on a schedule through the host scheduler (for example `/devloops:worker-loop 10m`, `/devloops:orchestrator-loop 30m`, or `/loop 10m /devloops:worker-loop` on hosts that have a `/loop` skill). Plugin installs skip the tick-start `npx skills add` sync, so no duplicate copies land under `.agents/skills/`.
 
 ### Agent instruction (copy-paste)
 
@@ -42,8 +42,8 @@ Install the devloops skills for me in the current workspace.
 1. Ensure Node.js/npx is available (install Node.js if missing). Run: npx skills add fritzprix/devloops --skill '*' -y. If that fails with SKILLS_PROMPT_REQUIRES_TTY or "Installation cancelled", rerun: npx skills add fritzprix/devloops --skill '*' -y --copy
 2. Read `forge` from `.devloops.yml` (default `github`). Install or fix remaining prerequisites (`bash`, `git`, `jq`, forge CLI) per `.agents/skills/forge/SKILL.md` (for `github`, run `gh auth status` and fix login or missing `workflow` scope; on Windows, run `.sh` scripts via Git Bash).
 3. If `.devloops.yml` does not exist at the repository root, inspect the repository (such as CI workflows and build manifests) to infer `test_cmd`, write `.devloops.yml` with the detected `test_cmd` and safe defaults (`forge: github`, `mode: high`), and include its contents in the final report. If an existing CI workflow already runs that `test_cmd` on `pull_request` events and no `coverage_cmd` is configured, set `trust_ci: true` with a short comment that CI already runs `test_cmd`, so the gatekeeper does not re-run a heavy suite on a CI-green head. Tell the user to commit `.devloops.yml` to the repository (do not leave it untracked) so every worker, gatekeeper, and worktree reads the same config.
-4. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all four labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested.
-5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, feature-interview, project-interview, orchestrator-loop). Report install paths and each check; do not start any loop yet.
+4. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all ten labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested, draft, validated, accepted, request-followup, pm:done, audit:blocker.
+5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, pm-loop, feature-interview, project-interview, orchestrator-loop). Report install paths and each check; do not start any loop yet.
 ```
 
 ### Update & Version Pinning
@@ -56,9 +56,10 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 
 ## Skills
 
-- `skills/forge`: Shared forge adapter with 14 remote forge operations (incl. `create_issue`, `retarget_pr`) + 1 local helper (body_hash) (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/forge`: Shared forge adapter with 14 remote forge operations (incl. `create_issue`, `retarget_pr`) + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`) (`github.sh` via `gh`, `forgejo.sh` stub).
 - `skills/worker-loop`: Runs a worker tick that drains valid work items in priority order (fixes `changes`-requested or failing PRs, then implements `approved` issues in `git worktree`s) using `claim.sh` for concurrency.
-- `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode.
+- `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode. Also verifies `draft`/`pm:done` issues against the SSOT and `REVIEW_RUBRIC.md` (`validated` / `request-followup` issue-review markers).
+- `skills/pm-loop`: Single-instance PM that drafts and maintains the issue backlog from SSOT (`spec.md`/`milestone.md`), answers `request-followup` (`pm:done`), and promotes `validated`+`accepted` issues to `approved` in `low` mode. Issue creation only — never edits production code or CI; CI/security audits become issues.
 - `skills/feature-interview`: User-facing interactive spec interview (`feature-interview <brief request>`) that turns a rough idea into SSOT documents (`SPEC.md`, `DESIGN.md`, `MILESTONES.md`, `README.md`). Purely in-repo: no forge calls, works without a git remote.
 - `skills/project-interview`: User-facing interactive project bootstrap & spec-change interview (`project-interview [brief idea or change]`) that detects existing `spec.md`/`milestone.md`, generates git-tracked root artifacts (`spec.md`, `milestone.md`, `AGENTS.md`, `REVIEW_RUBRIC.md`, `.devloops.yml`, `.gitignore`) and optional minimal scaffolding, and registers 1st-milestone WBS items as forge issues.
 - `skills/orchestrator-loop`: Multi-project orchestrator (`orchestrator-loop [interval|stop]`) that runs a harness delegation spike, maintains `orchestrator.json`, allocates worker/gatekeeper threads across repositories by `min`/`max` and backlog count, releases idle threads, runs bottleneck postmortems, and reports portfolio status each tick.
@@ -78,6 +79,8 @@ Invoking a loop skill with an interval (for example `worker-loop 10m`, `gatekeep
 | `trust_ci` | `false` | Opt-in: when `true`, the gatekeeper skips the local `test_cmd` run only when `ci_status(head_sha)` is `pass` and `coverage_cmd` is empty or omitted. Evidence verification and diff review always run. When inferring `.devloops.yml`, set `trust_ci: true` if CI already runs `test_cmd` on `pull_request` and `coverage_cmd` is unset. Commit `.devloops.yml` so every loop reads the same file |
 | `stack_prs` | `false` | Opt-in: when `true`, the worker may start a blocked issue as a depth-1 stacked PR on its parent PR once that PR is gatekeeper-approved and CI-passing; stacked PRs carry a `<!-- devloops:stack ... -->` marker, are reviewed against their parent branch, and are promoted to the base branch (marker removed, `retarget_pr`) once the parent merges |
 | `stuck_rounds` | `10` | Consecutive rounds on a finding before `blocked:human` |
+| `issue_stuck_rounds` | `3` | Consecutive followup rounds on one draft issue before the reviewing role escalates it to `blocked:human` (V2.5 draft-issue verification) |
+| `pm_min_backlog` | `2` | Minimum actionable issues (`approved` + in-flight `draft`) that `pm-loop` maintains from the SSOT |
 | `claim_ttl_min` | `60` | Claim lock TTL in minutes |
 | `gatekeeper_user` | *(empty)* | Login whose verdict comments count. Empty = the forge account the loops run as (GitHub: `gh api user --jq .login`) |
 | `merge_method` | `merge` | `merge`, `squash` or `rebase`. No automatic fallback; a failed merge labels the PR `blocked:human` |
@@ -88,6 +91,7 @@ Invoking a loop skill with an interval (for example `worker-loop 10m`, `gatekeep
 - `approved`: Added by a human to mark an issue ready for workers. When adding it, also check that any forge `blocked-by` links are set on the issue. `list_issues` treats an issue as blocked when it has an open native `blocked-by` link or an open `#<N>` on a `Blocked-by: #N` line in the issue body, so dependencies can also be declared in the body (works on forges without a native dependency API).
 - `blocked:human`: Excludes an issue or PR from automated loops (added automatically when stuck).
 - `gatekeeper:approved` / `gatekeeper:changes-requested`: Display-only verdict labels synced by the gatekeeper when posting a verdict (the verdict comment marker remains the single source of truth). The worker removes `gatekeeper:approved` after a push or `update_pr` so the label cannot stay attached to a new, unreviewed head in `mode: high`.
+- V2.5 draft-issue lifecycle labels (used by `pm-loop` and the adversarial draft-issue verification in worker/gatekeeper): `draft` (PM: newly drafted, awaiting verification), `validated` (gatekeeper: SSOT check passed; display-only), `accepted` (worker: scope check passed; display-only), `request-followup` (gatekeeper or worker: clarification needed), `pm:done` (PM answered the followup), `audit:blocker` (orchestrator auditor halt; phase 2, applied together with `blocked:human`). The issue-review comment marker `<!-- devloops:issue-review role=<gatekeeper|worker> body=<hash> result=<validated|accepted|followup> round=<n> -->` is the single source of truth for verification state; editing an issue body changes its body hash and invalidates earlier markers.
 
 Create them on a new repo with `bash .agents/skills/forge/<forge>.sh ensure_labels` (see Install).
 

@@ -1,11 +1,11 @@
 ---
 name: forge
-description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 14 remote forge operations and 1 local helper (15 JSON subcommands).
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 14 remote forge operations and 3 local helpers (17 JSON subcommands).
 ---
 
 # forge
 
-Shared forge adapter used by `worker-loop`, `gatekeeper-loop`, `project-interview`, and `orchestrator-loop`.
+Shared forge adapter used by `worker-loop`, `gatekeeper-loop`, `pm-loop`, `project-interview`, and `orchestrator-loop`.
 Kept as a skill so `npx skills add` installs it alongside the loop skills.
 
 ## Script Selection
@@ -38,6 +38,8 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `update_pr <pr> <body-file>`
 - `retarget_pr <pr> <new-base>`
 - `body_hash <get_pr-json-file|->` (local helper, no network)
+- `issue_body_hash <list_issues-json-file|-> <issue-number>` (local helper, no network; issue-review body hash, V2.5)
+- `issue_review <comment_list-json-file|->` (local helper, no network; parses issue-review markers, V2.5)
 - `ensure_labels` (install/setup; idempotent)
 - `label_add <target> <label>`
 - `label_remove <target> <label>`
