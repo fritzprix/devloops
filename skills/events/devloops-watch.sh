@@ -276,6 +276,20 @@ budget_exhausted() {
   (( BUDGET_USED >= BUDGET_TOTAL ))
 }
 
+refresh_runtime_state() { # re-read paused projects + thread budget from state.json (orchestrator mode)
+  # Long-running watchers read state.json once at startup; mid-run pauses,
+  # resumes, and thread allocations only take effect after a refresh (S1).
+  [[ "$MODE" == "orchestrator" ]] || return 0
+  PAUSED_PROJECTS=""
+  BUDGET_USED=""
+  if [[ -n "${state_file:-}" && -f "$state_file" ]]; then
+    PAUSED_PROJECTS="$(jq -r '(.paused_by_audit // {}) | keys | join(" ")' "$state_file" 2>/dev/null || echo "")"
+    BUDGET_USED="$(jq -r '((.projects // {}) | to_entries | map(.value.threads // [] | length) | add) // 0' "$state_file" 2>/dev/null || echo 0)"
+    [[ "$BUDGET_USED" =~ ^[0-9]+$ ]] || BUDGET_USED=0
+  fi
+  return 0
+}
+
 # ---------------------------------------------------------------- callbacks
 run_callback() { # run_callback <src-index> <role> <event_type> <target_num> <foreground:0|1>
   local idx="$1" role="$2" etype="$3" tnum="$4" fg="$5"
@@ -337,6 +351,29 @@ pending_key() {
   printf '%s\n' "${STATE_DIR}/pending.$(sanitize "${1}__${2}").json"
 }
 
+find_src_idx_sanitized() { # find_src_idx_sanitized <sanitized-name-from-filename> -> source index ("" if none)
+  local i=0
+  while (( i < ${#SRC_NAMES[@]} )); do
+    [[ "$(sanitize "${SRC_NAMES[$i]}")" == "$1" ]] && { printf '%s\n' "$i"; return 0; }
+    i=$((i + 1))
+  done
+  return 0
+}
+
+pending_src_idx() { # pending_src_idx <pending-file> <name-from-filename> -> source index ("" if none)
+  # Pending filenames are sanitized (e.g. "my.app" -> "my_app"), so the
+  # filename alone cannot identify the source. Prefer the src_idx stored in
+  # the pending JSON (G1 fix); fall back to matching the sanitized source
+  # name for pending files written by older versions.
+  local idx
+  idx="$(jq -r '.src_idx // ""' "$1" 2>/dev/null || echo "")"
+  if [[ "$idx" =~ ^[0-9]+$ ]] && (( idx < ${#SRC_NAMES[@]} )); then
+    printf '%s\n' "$idx"
+    return 0
+  fi
+  find_src_idx_sanitized "$2"
+}
+
 mark_pending() { # mark_pending <src-index> <role> <event_type> <target_num>
   local idx="$1" role="$2" etype="$3" tnum="$4"
   local name="${SRC_NAMES[$idx]}"
@@ -349,8 +386,8 @@ mark_pending() { # mark_pending <src-index> <role> <event_type> <target_num>
     count=$((count + 1))
   fi
   local tmp="${pf}.tmp.$$"
-  jq -n --argjson deadline "$deadline" --arg type "$etype" --arg num "$tnum" --argjson count "$count" \
-    '{deadline_ms: $deadline, event_type: $type, target_num: (if $num == "" then null else ($num | tonumber) end), count: $count}' >"$tmp"
+  jq -n --argjson deadline "$deadline" --arg type "$etype" --arg num "$tnum" --argjson count "$count" --argjson src "$idx" \
+    '{deadline_ms: $deadline, event_type: $type, target_num: (if $num == "" then null else ($num | tonumber) end), count: $count, src_idx: $src}' >"$tmp"
   mv "$tmp" "$pf"
 }
 
@@ -445,7 +482,7 @@ drain_pending_once() {
   # Synchronous batch drain for --once: one foreground dispatch per pending
   # (project, role) pair, ignoring deadlines and single-instance locks (a
   # batch run is itself coalesced).
-  local pf key name role etype tnum idx i
+  local pf key name role etype tnum idx
   for pf in "${STATE_DIR}"/pending.*.json; do
     [[ -f "$pf" ]] || continue
     key="$(basename "$pf")"; key="${key#pending.}"; key="${key%.json}"
@@ -454,13 +491,9 @@ drain_pending_once() {
     etype="$(jq -r '.event_type // ""' "$pf" 2>/dev/null || echo "")"
     tnum="$(jq -r '.target_num // "" | tostring' "$pf" 2>/dev/null || echo "")"
     [[ "$tnum" == "null" ]] && tnum=""
+    # Resolve the source BEFORE removing the pending file (src_idx lives in it).
+    idx="$(pending_src_idx "$pf" "$name")"
     rm -f "$pf"
-    idx=""
-    i=0
-    while (( i < ${#SRC_NAMES[@]} )); do
-      [[ "${SRC_NAMES[$i]}" == "$name" ]] && { idx="$i"; break; }
-      i=$((i + 1))
-    done
     [[ -n "$idx" ]] || continue
     run_callback "$idx" "$role" "$etype" "$tnum" 1
   done
@@ -479,11 +512,14 @@ dispatch_pending_once() {
     local now
     now="$(now_ms)"
     (( now >= deadline )) || continue
-    local etype tnum
+    local etype tnum idx
     etype="$(jq -r '.event_type // ""' "$pf")"
     tnum="$(jq -r '.target_num // "" | tostring' "$pf")"
     [[ "$tnum" == "null" ]] && tnum=""
+    # Resolve the source BEFORE removing the pending file (src_idx lives in it).
+    idx="$(pending_src_idx "$pf" "$name")"
     rm -f "$pf"
+    [[ -n "$idx" ]] || continue
     local running_file="${STATE_DIR}/running.$(sanitize "${name}__${role}").pid"
     if is_single_instance "$role" && [[ -f "$running_file" ]]; then
       local rpid
@@ -495,13 +531,6 @@ dispatch_pending_once() {
       fi
       rm -f "$running_file"
     fi
-    # Find the source index for this project name.
-    local idx="" i=0
-    while (( i < ${#SRC_NAMES[@]} )); do
-      [[ "${SRC_NAMES[$i]}" == "$name" ]] && { idx="$i"; break; }
-      i=$((i + 1))
-    done
-    [[ -n "$idx" ]] || continue
     run_callback "$idx" "$role" "$etype" "$tnum" 0
   done
 }
@@ -525,9 +554,11 @@ reap_running() {
       # Re-arm a single pending dispatch for the coalesced events.
       local role="${key##*__}" name="${key%__*}"
       local deadline=$(( $(now_ms) + DEBOUNCE_MS ))
+      local src_idx
+      src_idx="$(find_src_idx_sanitized "$name")"
       local tmp="${STATE_DIR}/pending.${key}.json.tmp.$$"
-      jq -n --argjson deadline "$deadline" --arg type "$etype" \
-        '{deadline_ms: $deadline, event_type: $type, target_num: null, count: 1}' >"$tmp"
+      jq -n --argjson deadline "$deadline" --arg type "$etype" --argjson src "${src_idx:-null}" \
+        '{deadline_ms: $deadline, event_type: $type, target_num: null, count: 1, src_idx: $src}' >"$tmp"
       mv "$tmp" "${STATE_DIR}/pending.${key}.json"
     fi
   done
@@ -536,6 +567,7 @@ reap_running() {
 dispatcher_loop() {
   while :; do
     reap_running || true
+    refresh_runtime_state || true
     dispatch_pending_once || true
     sleep 0.5
   done
@@ -587,6 +619,7 @@ if command -v inotifywait >/dev/null 2>&1; then
   done
   while watch_alive; do
     inotifywait -qq -t "$INTERVAL" -e modify,close_write,moved_to,create --include 'events\.jsonl$' "${watched_dirs[@]}" >/dev/null 2>&1 || true
+    refresh_runtime_state || true
     ingest_all || true
   done
 elif command -v fswatch >/dev/null 2>&1; then
@@ -598,14 +631,26 @@ elif command -v fswatch >/dev/null 2>&1; then
     watched_dirs+=("$d")
     i=$((i + 1))
   done
-  # fswatch streams NUL-separated paths; the background dispatcher handles
-  # debounce deadlines independently of event arrival.
-  fswatch -0 "${watched_dirs[@]}" 2>/dev/null | while IFS= read -r -d '' _f; do
-    ingest_all || true
+  # fswatch streams NUL-separated paths and has no timeout flag (unlike
+  # inotifywait -t, which doubles as the loop timer), so the reader runs in a
+  # subshell that the watch window terminates; the background dispatcher
+  # handles debounce deadlines independently of event arrival (S2).
+  (
+    fswatch -0 "${watched_dirs[@]}" 2>/dev/null | while IFS= read -r -d '' _f; do
+      refresh_runtime_state || true
+      ingest_all || true
+    done
+  ) &
+  FSW_PID=$!
+  while watch_alive; do
+    sleep "$INTERVAL"
   done
+  pkill -P "$FSW_PID" 2>/dev/null || true
+  kill "$FSW_PID" 2>/dev/null || true
 else
   # Stat-polling fallback (design: 2-5s; default 3s).
   while watch_alive; do
+    refresh_runtime_state || true
     ingest_all || true
     sleep "$INTERVAL"
   done

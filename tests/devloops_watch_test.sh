@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for skills/events/devloops-watch.sh (standalone + orchestrator modes,
-# routing, subscriptions, debounce/coalescing, pause gating, callback safety).
+# routing, subscriptions, debounce/coalescing, pause gating, callback safety,
+# dotted-project-name pending-queue regression).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -264,6 +265,30 @@ verdict_approved:gatekeeper
 verdict_approved:worker
 EOF
 check_lines "long-running: late event dispatched by the background dispatcher" "${TMP}/exp11.txt" "${TMP}/proj7-out.txt"
+
+# 12. G1 regression: project names containing dots are sanitized to '_' in
+#     pending filenames (my.app -> my_app); both the --once drain and the
+#     long-running dispatcher must still resolve the source via the src_idx
+#     stored in the pending JSON instead of dropping the events silently.
+PD1="$(mk_project my.app)"
+emit_in "$PD1" pr_created --actor worker --target-kind pr --target-num 31
+bash "$WATCH" --project "$PD1" --once
+cat >"${TMP}/exp12.txt" <<'EOF'
+pr_created:gatekeeper
+EOF
+check_lines "regression: dotted project name routes through pending queue (--once drain)" "${TMP}/exp12.txt" "${TMP}/my.app-out.txt"
+
+PD2="$(mk_project dot2.app)"
+( bash "$WATCH" --project "$PD2" --duration 4 --interval 1 >/dev/null 2>&1 ) &
+WPID2=$!
+sleep 1
+emit_in "$PD2" verdict_approved --actor gatekeeper --target-kind pr --target-num 32
+wait "$WPID2" || true
+cat >"${TMP}/exp12b.txt" <<'EOF'
+verdict_approved:gatekeeper
+verdict_approved:worker
+EOF
+check_lines "regression: dotted project name dispatched by the long-running dispatcher" "${TMP}/exp12b.txt" "${TMP}/dot2.app-out.txt"
 
 if [[ "$failures" -gt 0 ]]; then
   printf '%d test(s) failed\n' "$failures" >&2

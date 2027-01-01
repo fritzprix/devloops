@@ -19,7 +19,7 @@ npx skills add fritzprix/devloops#dev/0.2.0 --skill '*' -y
 bash .agents/skills/forge/github.sh ensure_labels
 ```
 
-The first command installs all seven skills (`forge`, `worker-loop`, `gatekeeper-loop`, `pm-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`) under `.agents/skills/` and records them (including `"ref"` when `#<ref>` is specified) in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all ten devloops labels (the four core labels plus the six V2.5 draft-lifecycle labels `draft`, `validated`, `accepted`, `request-followup`, `pm:done`, `audit:blocker`), then verify skills with `npx skills list`.
+The first command installs all eight skills (`forge`, `worker-loop`, `gatekeeper-loop`, `pm-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`, `events`) under `.agents/skills/` and records them (including `"ref"` when `#<ref>` is specified) in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all ten devloops labels (the four core labels plus the six V2.5 draft-lifecycle labels `draft`, `validated`, `accepted`, `request-followup`, `pm:done`, `audit:blocker`), then verify skills with `npx skills list`.
 
 ### Claude Code plugin
 
@@ -43,7 +43,7 @@ Install the devloops skills for me in the current workspace.
 2. Read `forge` from `.devloops.yml` (default `github`). Install or fix remaining prerequisites (`bash`, `git`, `jq`, forge CLI) per `.agents/skills/forge/SKILL.md` (for `github`, run `gh auth status` and fix login or missing `workflow` scope; on Windows, run `.sh` scripts via Git Bash).
 3. If `.devloops.yml` does not exist at the repository root, inspect the repository (such as CI workflows and build manifests) to infer `test_cmd`, write `.devloops.yml` with the detected `test_cmd` and safe defaults (`forge: github`, `mode: high`), and include its contents in the final report. If an existing CI workflow already runs that `test_cmd` on `pull_request` events and no `coverage_cmd` is configured, set `trust_ci: true` with a short comment that CI already runs `test_cmd`, so the gatekeeper does not re-run a heavy suite on a CI-green head. Tell the user to commit `.devloops.yml` to the repository (do not leave it untracked) so every worker, gatekeeper, and worktree reads the same config.
 4. From the repo root (git remote `origin` must point at this forge repo), run: bash .agents/skills/forge/<forge>.sh ensure_labels (e.g. github.sh). Confirm JSON lists all ten labels: approved, blocked:human, gatekeeper:approved, gatekeeper:changes-requested, draft, validated, accepted, request-followup, pm:done, audit:blocker.
-5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, pm-loop, feature-interview, project-interview, orchestrator-loop). Report install paths and each check; do not start any loop yet.
+5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, pm-loop, feature-interview, project-interview, orchestrator-loop, events). Report install paths and each check; do not start any loop yet.
 ```
 
 ### Update & Version Pinning
@@ -63,6 +63,7 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 - `skills/feature-interview`: User-facing interactive spec interview (`feature-interview <brief request>`) that turns a rough idea into SSOT documents (`SPEC.md`, `DESIGN.md`, `MILESTONES.md`, `README.md`). Purely in-repo: no forge calls, works without a git remote.
 - `skills/project-interview`: User-facing interactive project bootstrap & spec-change interview (`project-interview [brief idea or change]`) that detects existing `spec.md`/`milestone.md`, generates git-tracked root artifacts (`spec.md`, `milestone.md`, `AGENTS.md`, `REVIEW_RUBRIC.md`, `.devloops.yml`, `.gitignore`) and optional minimal scaffolding, and registers 1st-milestone WBS items as forge issues.
 - `skills/orchestrator-loop`: Multi-project orchestrator (`orchestrator-loop [interval|stop]`) that runs a harness delegation spike, maintains `orchestrator.json`, allocates worker/gatekeeper threads across repositories by `min`/`max` and backlog count, releases idle threads, runs bottleneck postmortems, and reports portfolio status each tick.
+- `skills/events`: Local event bus (`emit_event.sh` appends typed JSONL events to `<git-common-dir>/devloops/events.jsonl`) and the dual-mode `devloops-watch.sh` callback engine (standalone `--project` / orchestrator `--config`) that wakes loops immediately on state transitions; opt-in via `events_enabled`, cron polling stays the slow fallback (see the skill's `SKILL.md`).
 
 Invoking a loop skill with an interval (for example `worker-loop 10m`, `gatekeeper-loop 10m`, or `orchestrator-loop 30m`) registers a recurring schedule in the host agent's scheduler first and then runs one tick; calling it without an interval runs a single tick (or setup/update interview for `orchestrator-loop`); `worker-loop stop`, `gatekeeper-loop stop`, or `orchestrator-loop stop` cancels the recurring schedule. Unlike the loop skills, `feature-interview` and `project-interview` are one-shot and interactive: each invocation runs a single interview and registers no schedule.
 
@@ -85,6 +86,12 @@ Invoking a loop skill with an interval (for example `worker-loop 10m`, `gatekeep
 | `gatekeeper_user` | *(empty)* | Login whose verdict comments count. Empty = the forge account the loops run as (GitHub: `gh api user --jq .login`) |
 | `merge_method` | `merge` | `merge`, `squash` or `rebase`. No automatic fallback; a failed merge labels the PR `blocked:human` |
 | `skills_ref` | *(empty)* | Optional branch, tag, or commit of `fritzprix/devloops` to pin during install and tick-start skill sync (e.g. `dev/0.2.0`, `v0.2.0`). Empty preserves `skills-lock.json`'s `ref` if present, or tracks the default branch (`main`) |
+| `events_enabled` | `false` | Opt-in gate for the local event bus (`skills/events/`): when `false`, `devloops-watch` refuses to route events. Role loops emit state-transition events best-effort regardless (see `skills/events/SKILL.md`) |
+| `watcher_debounce_ms` | `2000` | Coalescing window in milliseconds before `devloops-watch` dispatches a pending event |
+| `watch_subscriptions` | *(empty)* | Comma-separated event types this repository subscribes to; empty = all catalog types |
+| `wake_callback_worker` | *(empty)* | Trusted callback template for the `worker` role. Placeholders `{project_path}` `{role}` `{model}` `{event_type}` `{target_number}` are substituted with validated values only; event data otherwise reaches the callback via `DEVLOOPS_EVENT_TYPE` / `DEVLOOPS_PROJECT_PATH` / `DEVLOOPS_ROLE` / `DEVLOOPS_TARGET_NUM` env vars. Empty = advisory log only |
+| `wake_callback_gatekeeper` | *(empty)* | Same as `wake_callback_worker` for the `gatekeeper` role |
+| `wake_callback_pm` | *(empty)* | Same as `wake_callback_worker` for the `pm` role |
 
 ## Labels
 
