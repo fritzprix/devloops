@@ -23,7 +23,7 @@ Multi-project resource manager and meta-loop for `devloops`. Coordinates `worker
 
 ## Setup & Rules
 
-- **Sync skills**: unless the current repository is devloops itself (a `skills/worker-loop/SKILL.md` file exists at the repository root) or this skill runs from a Claude Code plugin install (a `.claude-plugin/plugin.json` file exists next to the `skills/` directory above this file), run `npx skills add fritzprix/devloops --skill '*' -y`. If the command fails (for example offline), warn and continue with the installed copy. If this `SKILL.md` changed, re-read it before running the tick.
+- **Sync skills**: unless the current repository is devloops itself (a `skills/worker-loop/SKILL.md` file exists at the repository root) or this skill runs from a Claude Code plugin install (a `.claude-plugin/plugin.json` file exists next to the `skills/` directory above this file), resolve `<ref>` in order: (1) explicit `--ref <ref>` argument on this invocation, (2) `skills_ref` from `.devloops.yml` if present and non-empty, (3) `ref` recorded in `skills-lock.json` (`jq -r '.skills["orchestrator-loop"].ref // .skills.forge.ref // empty' skills-lock.json` when `source` is `fritzprix/devloops`), (4) empty (default branch). Run `npx skills add fritzprix/devloops${ref:+#$ref} --skill '*' -y`. If the command fails (for example offline), warn and continue with the installed copy. If this `SKILL.md` changed, re-read it before running the tick.
 - **Managed-file & state isolation**:
   - `orchestrator.json` is the **git-tracked SSOT** at the orchestrator repository root.
   - `.agents/skills/`, `skills-lock.json`, and `.devloops-orchestrator/` MUST be listed in `.gitignore` and NEVER git-tracked.

@@ -15,3 +15,4 @@ claim_ttl_min: 15      # minutes before a claim expires; a background heartbeat 
 
 gatekeeper_user: ""    # login whose verdict comments count; empty = the forge account the loops run as
 merge_method: merge    # merge | squash | rebase (low mode merge; no automatic fallback)
+skills_ref: ""         # optional branch, tag, or commit of fritzprix/devloops to pin (e.g. dev/0.2.0, v0.2.0); empty = preserve skills-lock.json ref or default branch

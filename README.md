@@ -10,11 +10,16 @@ Prerequisites: Node.js (`npx`), **bash**, `git`, `jq`, and the **forge CLI** for
 ### For humans
 
 ```bash
+# Latest (default branch)
 npx skills add fritzprix/devloops --skill '*' -y
+
+# Pin to a specific branch, tag, or commit (e.g. dev/0.2.0 or v0.2.0)
+npx skills add fritzprix/devloops#dev/0.2.0 --skill '*' -y
+
 bash .agents/skills/forge/github.sh ensure_labels
 ```
 
-The first command installs all six skills (`forge`, `worker-loop`, `gatekeeper-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`) under `.agents/skills/` and records them in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
+The first command installs all six skills (`forge`, `worker-loop`, `gatekeeper-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`) under `.agents/skills/` and records them (including `"ref"` when `#<ref>` is specified) in `skills-lock.json`. Prefer `--skill '*' -y` over `--all`: `--all` also passes `--agent '*'` and symlinks into every known agent folder (on Windows this can confuse `git`). The Snyk audit summary shown during install (`FAIL · HIGH`) is advisory and does not block installation. The second command uses the forge adapter (`github.sh` by default; `forgejo.sh` is a phase 1 stub and will exit 1). Confirm the JSON lists all four devloops labels, then verify skills with `npx skills list`.
 
 ### Claude Code plugin
 
@@ -41,11 +46,13 @@ Install the devloops skills for me in the current workspace.
 5. Verify with `npx skills list` (forge, worker-loop, gatekeeper-loop, feature-interview, project-interview, orchestrator-loop). Report install paths and each check; do not start any loop yet.
 ```
 
-### Update
+### Update & Version Pinning
 
-To refresh the skills in a target repository, re-run `npx skills add fritzprix/devloops --skill '*' -y` from the repository root (the same command as install; it updates the installed copies under `.agents/skills/` and `skills-lock.json`). The `worker-loop` and `gatekeeper-loop` skills run this at the start of each tick unless the current repository is devloops itself.
+To refresh the skills in a target repository, re-run `npx skills add fritzprix/devloops --skill '*' -y` (or `npx skills add fritzprix/devloops#<ref> --skill '*' -y` for a specific branch/tag/commit such as `dev/0.2.0` or `v0.2.0`) from the repository root. The `worker-loop`, `gatekeeper-loop`, and `orchestrator-loop` skills run this sync at the start of each tick unless the current repository is devloops itself, preserving the pinned ref in priority order: `--ref <ref>` argument → `skills_ref` in `.devloops.yml` → `"ref"` in `skills-lock.json` → default branch (`main`).
 
-For a repository that dogfoods devloops from a local checkout, the tick-start auto-sync skips the repository itself: after pulling upstream changes, re-sync with `npx skills add . --skill '*' -y` from the repository root (reinstalls `.agents/skills/` from the local `skills/` directory). `npx skills update` does not refresh a `"source": "."` lock — it reports "No project skills to update" — so re-adding from the local checkout is the command that works.
+To restart a loop on a specific version, pass `--ref <ref>` (for example `worker-loop 10m --ref dev/0.2.0`, `gatekeeper-loop 10m --ref dev/0.2.0`), or set `skills_ref: dev/0.2.0` in `.devloops.yml` so every team member and scheduled tick stays pinned to that ref.
+
+For a repository that dogfoods devloops from a local checkout, the tick-start auto-sync skips the repository itself: after switching branches or pulling upstream changes, re-sync with `npx skills add . --skill '*' -y` from the repository root (reinstalls `.agents/skills/` from the local `skills/` directory). `npx skills update` does not refresh a `"source": "."` lock — it reports "No project skills to update" — so re-adding from the local checkout is the command that works.
 
 ## Skills
 
@@ -74,6 +81,7 @@ Invoking a loop skill with an interval (for example `worker-loop 10m`, `gatekeep
 | `claim_ttl_min` | `60` | Claim lock TTL in minutes |
 | `gatekeeper_user` | *(empty)* | Login whose verdict comments count. Empty = the forge account the loops run as (GitHub: `gh api user --jq .login`) |
 | `merge_method` | `merge` | `merge`, `squash` or `rebase`. No automatic fallback; a failed merge labels the PR `blocked:human` |
+| `skills_ref` | *(empty)* | Optional branch, tag, or commit of `fritzprix/devloops` to pin during install and tick-start skill sync (e.g. `dev/0.2.0`, `v0.2.0`). Empty preserves `skills-lock.json`'s `ref` if present, or tracks the default branch (`main`) |
 
 ## Labels
 
