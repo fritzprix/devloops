@@ -80,6 +80,18 @@ need_int() {
   [[ "$1" =~ ^[1-9][0-9]*$ ]] || die "not a positive integer: $1"
 }
 
+# Extract unique sorted issue numbers referenced by GitHub closing keywords
+# (Closes/Fixes/Resolves #N, case-insensitive) in a PR body, excluding self_pr.
+closing_issues_from_body() {
+  local body="$1" self_pr="${2:-0}"
+  jq -rn --arg body "$body" --argjson self "$self_pr" '
+    $body
+    | [scan("(?i)(?:^|[^A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s*#([0-9]+)") | .[0] | tonumber]
+    | map(select(. != $self))
+    | unique | sort | .[]
+  '
+}
+
 require_cmd git
 require_cmd gh
 require_cmd jq
@@ -493,6 +505,19 @@ case "$subcmd" in
     printf '%s\n' "$result"
     ;;
 
+  close_issue)
+    [[ $# -ge 1 && $# -le 2 ]] || die "usage: github.sh close_issue <issue> [comment]"
+    issue="$1"
+    need_int "$issue"
+    comment="${2:-}"
+    if [[ -n "$comment" ]]; then
+      gh issue close "$issue" --repo "$REPO" --reason completed --comment "$comment" >/dev/null
+    else
+      gh issue close "$issue" --repo "$REPO" --reason completed >/dev/null
+    fi
+    jq -n --argjson issue "$issue" '{ok: true, issue: $issue}'
+    ;;
+
   merge)
     [[ $# -eq 2 ]] || die "usage: github.sh merge <pr> <expect_head>"
     pr="$1"
@@ -504,7 +529,10 @@ case "$subcmd" in
       *) die "invalid merge_method: $method (merge|squash|rebase)" ;;
     esac
     # Exit 3 = head moved (not an error: try again on a later tick). Exit 1 = any other failure.
-    current="$(gh pr view "$pr" --repo "$REPO" --json headRefOid --jq .headRefOid)"
+    pr_meta="$(gh pr view "$pr" --repo "$REPO" --json headRefOid,baseRefName,body)"
+    current="$(jq -r '.headRefOid // ""' <<<"$pr_meta")"
+    pr_base="$(jq -r '.baseRefName // ""' <<<"$pr_meta")"
+    pr_body="$(jq -r '.body // ""' <<<"$pr_meta")"
     if [[ "$current" != "$expect_head" ]]; then
       printf 'forge/github: head moved: expected %s, now %s\n' "$expect_head" "$current" >&2
       exit 3
@@ -517,7 +545,33 @@ case "$subcmd" in
       fi
       die "merge failed: $err"
     fi
-    jq -n --argjson pr "$pr" --arg head_sha "$expect_head" --arg method "$method" '{ok: true, pr: $pr, head_sha: $head_sha, method: $method}'
+    # GitHub only auto-closes `Closes #N` when a PR merges into the repository's default
+    # branch. For non-default base branches (e.g. `dev/0.2.0`), close linked issues
+    # explicitly (best-effort: the PR is already merged, so a close failure only warns).
+    closed_json="[]"
+    closing_nums="$(closing_issues_from_body "$pr_body" "$pr")"
+    if [[ -n "$closing_nums" && -n "$pr_base" ]]; then
+      default_branch="$(gh api "repos/$REPO" --jq '.default_branch // ""' 2>/dev/null || true)"
+      if [[ -n "$default_branch" && "$pr_base" != "$default_branch" ]]; then
+        closed_list=()
+        while IFS= read -r issue_num; do
+          [[ -n "$issue_num" ]] || continue
+          if gh issue close "$issue_num" --repo "$REPO" --reason completed \
+              --comment "Closed by merged PR #$pr into \`$pr_base\`." >/dev/null 2>&1; then
+            closed_list+=("$issue_num")
+          else
+            printf 'forge/github: warning: merged PR #%s into %s, but failed to close issue #%s\n' \
+              "$pr" "$pr_base" "$issue_num" >&2
+          fi
+        done <<<"$closing_nums"
+        if [[ ${#closed_list[@]} -gt 0 ]]; then
+          closed_json="$(printf '%s\n' "${closed_list[@]}" | jq -s '.')"
+        fi
+      fi
+    fi
+    jq -n --argjson pr "$pr" --arg head_sha "$expect_head" --arg method "$method" \
+      --argjson closed_issues "$closed_json" \
+      '{ok: true, pr: $pr, head_sha: $head_sha, method: $method, closed_issues: $closed_issues}'
     ;;
 
   *)

@@ -1,6 +1,6 @@
 ---
 name: forge
-description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 15 remote forge operations and 3 local helpers (18 JSON subcommands).
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 16 remote forge operations and 3 local helpers (19 JSON subcommands).
 ---
 
 # forge
@@ -33,6 +33,7 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `list_issues <label>`
 - `create_issue <title> <body-file>`
 - `update_issue <issue> <body-file>`
+- `close_issue <issue> [comment]`
 - `list_prs <base> [open|merged|closed|all]` (trailing `*` in `<base>` = branch-name prefix mode)
 - `get_pr <pr>`
 - `create_pr <base> <head> <title> <body-file>`
@@ -47,7 +48,7 @@ See `interface.md` in this directory for exact arguments and JSON outputs:
 - `comment_add <target> <body-file>`
 - `comment_list <target>`
 - `ci_status <sha>`
-- `merge <pr> <expect_head>` (exit 3 = head moved, exit 1 = other failure; method from `merge_method`)
+- `merge <pr> <expect_head>` (exit 3 = head moved, exit 1 = other failure; method from `merge_method`; closes `Closes/Fixes/Resolves #<N>` issues when merging into a non-default branch)
 
 ## Prerequisites
 

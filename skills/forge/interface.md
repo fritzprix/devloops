@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 15 remote forge operations + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`).
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 16 remote forge operations + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`).
 
 ## Conventions
 
@@ -36,6 +36,14 @@ Output:
 
 ### `update_issue <issue> <body-file>`
 Replaces the body of issue `<issue>` with the contents of the file `<body-file>` (a path; no shell quoting limits), as `update_pr` does. `pm-loop` uses it to clarify an issue body when answering `request-followup`; the body edit changes the issue's body hash and invalidates earlier issue-review markers.
+
+Output:
+```json
+{"ok": true, "issue": 12}
+```
+
+### `close_issue <issue> [comment]`
+Closes issue `<issue>` with reason `completed`. When `[comment]` is provided and non-empty, posts it as the closing comment. Idempotent: succeeds if the issue is already closed. Used to close issues whose closing PR merged into a non-default base branch (where GitHub's native `Closes #N` auto-close does not run).
 
 Output:
 ```json
@@ -203,6 +211,8 @@ Output:
 ### `merge <pr> <expect_head>`
 Merges PR `<pr>` only if its current head SHA equals `<expect_head>`. The method is `merge_method` from `.devloops.yml` (`merge` | `squash` | `rebase`, default `merge`). There is no fallback to another method.
 
+When the PR's base branch is **not** the repository's default branch (for example `dev/0.2.0`), GitHub does not auto-close issues referenced by `Closes #N` / `Fixes #N` / `Resolves #N` in the PR body. After a successful merge into a non-default branch, `merge` closes each referenced issue (`--reason completed`) on a best-effort basis and lists the closed issue numbers in `closed_issues` (any close failure warns on stderr without failing the already-completed merge). When merging into the default branch or when the PR body has no closing keywords, `closed_issues` is `[]`.
+
 Exit status:
 - `0`: merged.
 - `3`: the head SHA moved (stale `<expect_head>`). Nothing was merged. This is not an error; try again on a later tick.
@@ -210,5 +220,5 @@ Exit status:
 
 Output (exit `0`):
 ```json
-{"ok": true, "pr": 12, "head_sha": "abc123...", "method": "merge"}
+{"ok": true, "pr": 12, "head_sha": "abc123...", "method": "merge", "closed_issues": []}
 ```

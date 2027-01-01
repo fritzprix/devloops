@@ -97,6 +97,6 @@ Create them on a new repo with `bash .agents/skills/forge/<forge>.sh ensure_labe
 
 ## Notes
 
-- `Closes #N` closes the issue only when the PR merges into the repository's default branch. If the base branch is not the default branch, a human must close the issue after the merge. The worker skips an issue that already has a merged `devloops/issue-<N>` PR.
+- GitHub's native `Closes #N` auto-close only triggers when a PR merges into the repository's default branch. When running on a non-default base branch (for example `dev/0.2.0`), `forge merge` automatically closes `Closes`/`Fixes`/`Resolves #<N>` issues in `low` mode, and `gatekeeper-loop` reconciles and closes open `approved` issues whose closing PR already merged into `<base>` in both `high` and `low` modes so downstream `Blocked-by` chains do not stall.
 - With `stack_prs: true`, an issue blocked by exactly one open blocker may start as a stacked PR (depth 1) when the blocker's PR is gatekeeper-approved and CI-passing; the stacked PR carries a `<!-- devloops:stack parent_pr=<P> parent_head=<sha> -->` marker and is automatically promoted to the base branch once the parent merges.
 - To stop work on an issue, remove the `approved` label from it.
