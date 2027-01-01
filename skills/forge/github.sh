@@ -346,6 +346,18 @@ case "$subcmd" in
     jq -n --arg url "$url" --argjson number "$number" '{number: $number, url: $url}'
     ;;
 
+  update_issue)
+    [[ $# -eq 2 ]] || die "usage: github.sh update_issue <issue> <body-file>"
+    issue="$1"
+    need_int "$issue"
+    body_file="$2"
+    [[ -f "$body_file" && -r "$body_file" ]] || die "body file not readable: $body_file"
+    # Replaces the issue body (used by pm-loop when answering request-followup:
+    # the body edit changes the body hash and invalidates earlier issue-review markers).
+    gh issue edit "$issue" --repo "$REPO" --body-file "$body_file" >/dev/null
+    jq -n --argjson issue "$issue" '{ok: true, issue: $issue}'
+    ;;
+
   create_pr)
     [[ $# -eq 4 ]] || die "usage: github.sh create_pr <base> <head> <title> <body-file>"
     base="$1"

@@ -56,7 +56,7 @@ For a repository that dogfoods devloops from a local checkout, the tick-start au
 
 ## Skills
 
-- `skills/forge`: Shared forge adapter with 14 remote forge operations (incl. `create_issue`, `retarget_pr`) + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`) (`github.sh` via `gh`, `forgejo.sh` stub).
+- `skills/forge`: Shared forge adapter with 15 remote forge operations (incl. `create_issue`, `update_issue`, `retarget_pr`) + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`) (`github.sh` via `gh`, `forgejo.sh` stub).
 - `skills/worker-loop`: Runs a worker tick that drains valid work items in priority order (fixes `changes`-requested or failing PRs, then implements `approved` issues in `git worktree`s) using `claim.sh` for concurrency.
 - `skills/gatekeeper-loop`: Single-instance PR reviewer with finding tracking, stuck detection, and auto-merge in `low` mode. Also verifies `draft`/`pm:done` issues against the SSOT and `REVIEW_RUBRIC.md` (`validated` / `request-followup` issue-review markers).
 - `skills/pm-loop`: Single-instance PM that drafts and maintains the issue backlog from SSOT (`spec.md`/`milestone.md`), answers `request-followup` (`pm:done`), and promotes `validated`+`accepted` issues to `approved` in `low` mode. Issue creation only — never edits production code or CI; CI/security audits become issues.

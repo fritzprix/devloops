@@ -1,6 +1,6 @@
 ---
 name: forge
-description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 14 remote forge operations and 3 local helpers (17 JSON subcommands).
+description: Shared forge adapter for devloops. Wraps GitHub (gh) and Forgejo (stub) behind 15 remote forge operations and 3 local helpers (18 JSON subcommands).
 ---
 
 # forge
@@ -32,6 +32,7 @@ Run from the target repository's working directory. The repo is derived from `gi
 See `interface.md` in this directory for exact arguments and JSON outputs:
 - `list_issues <label>`
 - `create_issue <title> <body-file>`
+- `update_issue <issue> <body-file>`
 - `list_prs <base> [open|merged|closed|all]` (trailing `*` in `<base>` = branch-name prefix mode)
 - `get_pr <pr>`
 - `create_pr <base> <head> <title> <body-file>`

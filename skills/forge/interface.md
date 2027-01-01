@@ -1,6 +1,6 @@
 # Forge Adapter Interface
 
-Every forge script (`github.sh`, `forgejo.sh`) implements the same 14 remote forge operations + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`).
+Every forge script (`github.sh`, `forgejo.sh`) implements the same 15 remote forge operations + 3 local helpers (`body_hash`, `issue_body_hash`, `issue_review`).
 
 ## Conventions
 
@@ -32,6 +32,14 @@ Creates an issue with title `<title>`. The issue body is the contents of the fil
 Output:
 ```json
 {"number": 12, "url": "https://github.com/owner/repo/issues/12"}
+```
+
+### `update_issue <issue> <body-file>`
+Replaces the body of issue `<issue>` with the contents of the file `<body-file>` (a path; no shell quoting limits), as `update_pr` does. `pm-loop` uses it to clarify an issue body when answering `request-followup`; the body edit changes the issue's body hash and invalidates earlier issue-review markers.
+
+Output:
+```json
+{"ok": true, "issue": 12}
 ```
 
 ### `list_prs <base> [open|merged|closed|all]`
