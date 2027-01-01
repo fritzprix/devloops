@@ -18,13 +18,14 @@ One tick drains valid work items in priority order until none remain, then exits
 
 ## Setup
 
-- Read `.devloops.yml`: `forge` (default `github`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `stack_prs` (optional boolean, default `false`; opt-in stacked-PR support), `gatekeeper_user` (empty = the forge account you run as; GitHub: `gh api user --jq .login`), `skills_ref` (optional branch, tag, or commit of `fritzprix/devloops` to pin, e.g. `dev/0.2.0` or `v0.2.0`).
+- Read `.devloops.yml`: `forge` (default `github`), `test_cmd`, `coverage_cmd` (optional), `coverage_min`, `stack_prs` (optional boolean, default `false`; opt-in stacked-PR support), `issue_stuck_rounds` (optional, default `3`; followup rounds on one draft issue before escalating it to `blocked:human`), `gatekeeper_user` (empty = the forge account you run as; GitHub: `gh api user --jq .login`), `skills_ref` (optional branch, tag, or commit of `fritzprix/devloops` to pin, e.g. `dev/0.2.0` or `v0.2.0`).
 - **Sync skills**: unless the current repository is devloops itself (a `skills/worker-loop/SKILL.md` file exists at the repository root) or this skill runs from a Claude Code plugin install (a `.claude-plugin/plugin.json` file exists next to the `skills/` directory above this file), resolve `<ref>` in order: (1) explicit `--ref <ref>` argument on this invocation, (2) `skills_ref` from `.devloops.yml` if non-empty, (3) `ref` recorded in `skills-lock.json` (`jq -r '.skills["worker-loop"].ref // .skills.forge.ref // empty' skills-lock.json` when `source` is `fritzprix/devloops`), (4) empty (default branch). Run `npx skills add fritzprix/devloops${ref:+#$ref} --skill '*' -y`. If the command fails (for example offline), warn and continue with the installed copy. If this `SKILL.md` changed, re-read it before running the tick.
 - Use the `forge` skill script (`github.sh` or `forgejo.sh`) for all forge operations.
 - Use `claim.sh` in this skill's directory for locking (`claim`, `refresh`, `release`).
 - `base` = current branch of CWD (`git rev-parse --abbrev-ref HEAD`).
 - Run `git fetch origin` before any worktree or branch operation, so `origin/*` refs are current.
 - Do all code edits in a temporary detached `git worktree` (`git worktree add --detach <dir> <start>`); remove it when done. `<dir>` must be a temporary directory outside the repository workspace (for example under the OS temp directory) and must be accessed by its absolute path, never inside the repository or an agent-internal directory. Detached worktrees do not collide with a branch that another worktree has checked out.
+- **Issue-review protocol (V2.5 draft issues)**: target issues are those labeled `draft` or `pm:done` (discover with `list_issues draft` and `list_issues pm:done`), without `blocked:human` or `approved`; review them in tick step 4. Post your review as one comment whose first line is a `<!-- devloops:issue-review role=worker body=<hash> result=accepted|followup round=<n> -->` marker: `<hash>` is the issue's current body hash (`issue_body_hash` on the `list_issues` output) and `<n>` is your previous `role=worker` marker round on this issue + 1 (first review: 1). Parse existing markers with the forge helper `issue_review` on the `comment_list` output (raw facts: id, author, role, body_hash, result, round, chronological). A marker counts as yours only when its author is the forge account this loop runs as and its `body_hash` equals the current issue body hash; the latest such marker wins. Any body edit changes the hash and invalidates earlier markers (structural anti-cheat). Labels `accepted` / `request-followup` are display-only; the marker is the single source of truth.
 
 ## Rules
 
@@ -39,10 +40,10 @@ One tick drains valid work items in priority order until none remain, then exits
 
 ## Tick (drain valid items, then exit)
 
-Repeat steps 1 -> 2 -> 3 in priority order until no valid item remains:
+Repeat steps 1 -> 2 -> 3 -> 4 in priority order until no valid item remains:
 - After completing an item and calling `release <target> <token>`, re-check from step 1 for the next valid work item (the `release` stderr reminder is your cue to check before exiting).
 - Do not retry an item you already skipped or handled in this tick (for example `busy` claims, PRs waiting for CI checks to be created, or issues skipped because an open or merged PR already exists).
-- Exit the tick once steps 1-3 find no remaining valid item to claim.
+- Exit the tick once steps 1-4 find no remaining valid item to claim.
 
 1. **PR with valid verdict `changes`**:
    - Find a target PR whose valid verdict has `result=changes`.
@@ -90,3 +91,11 @@ Repeat steps 1 -> 2 -> 3 in priority order until no valid item remains:
    - Run `validate_pr_body.sh <body-file> <worktree-dir>` (this skill's directory) and fix every reported error; then `create_pr` into `<base>` with that file as `<body-file>` (as with `update_pr`, a path; the file's contents become the PR body; never pass the body text itself).
    - Do not post a separate summary comment after `create_pr`; the PR body already carries the implementation context.
    - `release issue-<N> <token>`.
+
+4. **Draft issue review (only when steps 1-3 found nothing; oldest first)**:
+   - Collect target issues per the Setup issue-review protocol (labels `draft` or `pm:done`, without `blocked:human` or `approved`). Skip an issue whose latest valid `role=worker` marker matches the current body hash: `result=accepted` means nothing to do; `result=followup` means it awaits the PM.
+   - Claim each issue before reviewing it: `claim issue-review-<N>` (a `busy` result means another worker is reviewing it — skip that issue and do not retry it in this tick). Release with `release issue-review-<N> <token>` after posting the marker, labels, and stuck check. The lock keeps concurrent workers from duplicating `issue-review` comments and inflating `round` counts toward `issue_stuck_rounds`.
+   - Review scope and feasibility against the source: is the issue implementable as written, are the acceptance criteria testable, does it contradict the current code, does it duplicate an existing issue, is the scope bounded to one PR.
+   - Findings: post one comment via `comment_add <issue> <body-file>` whose first line is the marker with `result=followup`, then one `- [Q<k>] ...` question per line; `label_add <issue> request-followup` and `label_remove <issue> accepted` (both idempotent).
+   - No findings: post one comment whose first line is the marker with `result=accepted` and a one-line confirmation; `label_add <issue> accepted` (idempotent). Never remove `request-followup` here: removal is exclusive to `pm-loop` step 2, because the other reviewer may have placed that label in parallel and only the PM's answer resolves it.
+   - Stuck check: when your `role=worker` `result=followup` marker count reaches `issue_stuck_rounds` (default 3) without an `accepted` marker on the current body hash, call `label_add <issue> blocked:human` and post one short summary comment naming the unresolved questions (that comment must not start with a marker). Never ask beyond the stuck threshold; the human decides.

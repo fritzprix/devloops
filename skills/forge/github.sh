@@ -292,6 +292,48 @@ case "$subcmd" in
     jq -n --arg h "$(body_hash "$body")" '$h'
     ;;
 
+  issue_body_hash)
+    # Prints the issue-review body hash of issue <N> from list_issues output
+    # (file or - = stdin). Same hash definition as body_hash (one definition,
+    # reused, never re-implemented): line endings normalized, trailing
+    # whitespace removed, first 12 hex chars of the sha256 of the issue body.
+    [[ $# -eq 2 ]] || die "usage: github.sh issue_body_hash <list_issues-json-file|-> <issue-number>"
+    [[ "$2" =~ ^[1-9][0-9]*$ ]] || die "not a positive integer: $2"
+    # Buffer stdin once: the hash needs the JSON twice (existence check + body
+    # extraction), and a pipe is consumed by the first reader.
+    src="$1"
+    if [[ "$src" == "-" ]]; then
+      src="$(mktemp)" || die "mktemp failed"
+      trap 'rm -f "$src"' EXIT
+      cat >"$src" || die "cannot read stdin"
+    fi
+    found="$(jq --argjson n "$2" '[.[] | select(.number == $n)] | length' "$src")" \
+      || die "not valid list_issues JSON: $1"
+    [[ "$found" -eq 1 ]] || die "issue $2 not found in list_issues JSON"
+    body="$(jq -j --argjson n "$2" '[.[] | select(.number == $n)][0].body' "$src")"
+    jq -n --arg h "$(body_hash "$body")" '$h'
+    ;;
+
+  issue_review)
+    # Parses issue-review markers from comment_list output (file or - = stdin)
+    # and prints the raw facts as one JSON array, chronological order preserved:
+    #   [{"id":1,"author":"octocat","role":"gatekeeper",
+    #     "body_hash":"3f9c1a7b2e4d","result":"validated","round":1}]
+    # A marker only counts when it is the entire first line of the comment body
+    # and matches the grammar exactly:
+    #   <!-- devloops:issue-review role=gatekeeper|worker body=<12-hex> result=validated|accepted|followup round=<positive-int> -->
+    # Quoted, indented, fenced, or malformed markers are ignored. Author
+    # validity (gatekeeper_user / the running worker account) and body-hash
+    # validity (current issue body hash) are judged by the callers, like verdict
+    # markers; this helper reports facts only.
+    [[ $# -eq 1 ]] || die "usage: github.sh issue_review <comment_list-json-file|->"
+    jq -c '[.[] | . as $c
+        | (($c.body // "") | gsub("\r\n"; "\n") | split("\n") | .[0]) as $first
+        | ($first | capture("^(<!-- devloops:issue-review role=(?<role>gatekeeper|worker) body=(?<body_hash>[0-9a-f]{12}) result=(?<result>validated|accepted|followup) round=(?<round>[1-9][0-9]*) -->)$") // empty)
+        | {id: $c.id, author: ($c.author // ""), role: .role, body_hash: .body_hash,
+           result: .result, round: (.round | tonumber)}]' "$1"
+    ;;
+
   create_issue)
     [[ $# -eq 2 ]] || die "usage: github.sh create_issue <title> <body-file>"
     title="$1"
@@ -302,6 +344,18 @@ case "$subcmd" in
     number="${url##*/}"
     [[ "$number" =~ ^[0-9]+$ ]] || die "unexpected issue url from gh: $url"
     jq -n --arg url "$url" --argjson number "$number" '{number: $number, url: $url}'
+    ;;
+
+  update_issue)
+    [[ $# -eq 2 ]] || die "usage: github.sh update_issue <issue> <body-file>"
+    issue="$1"
+    need_int "$issue"
+    body_file="$2"
+    [[ -f "$body_file" && -r "$body_file" ]] || die "body file not readable: $body_file"
+    # Replaces the issue body (used by pm-loop when answering request-followup:
+    # the body edit changes the body hash and invalidates earlier issue-review markers).
+    gh issue edit "$issue" --repo "$REPO" --body-file "$body_file" >/dev/null
+    jq -n --argjson issue "$issue" '{ok: true, issue: $issue}'
     ;;
 
   create_pr)
@@ -351,12 +405,21 @@ case "$subcmd" in
 
   ensure_labels)
     [[ $# -eq 0 ]] || die "usage: github.sh ensure_labels"
-    # Idempotent: create or update the four labels devloops uses (see README / design.md).
+    # Idempotent: create or update the labels devloops uses (see README / design.md):
+    # the four core labels plus the six V2.5 draft-issue lifecycle labels
+    # (designs/v2.5/design.md section 4.2, used by pm-loop and adversarial
+    # draft-issue verification in worker/gatekeeper).
     devloops_labels=(
       approved
       blocked:human
       gatekeeper:approved
       gatekeeper:changes-requested
+      draft
+      validated
+      accepted
+      request-followup
+      pm:done
+      audit:blocker
     )
     for label in "${devloops_labels[@]}"; do
       gh label create "$label" --repo "$REPO" --force >/dev/null
