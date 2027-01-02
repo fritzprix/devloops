@@ -11,7 +11,8 @@ Multi-project resource manager and meta-loop for `devloops` (V2.5). Coordinates 
 
 - `orchestrator-loop` (no interval):
   - If `orchestrator.json` does **not** exist in the current repository, run the **Setup Interview** (below) to create it.
-  - If `orchestrator.json` **already exists**, assume the user may want to update the orchestrator configuration: confirm user intent first — **(a) update `orchestrator.json` via interview**, or **(b) run one orchestrator tick now**. Proceed with the Update Interview only when confirmed.
+  - If `orchestrator.json` **already exists**, first display a 1–2 line summary of the currently registered projects (`name`, `path`, `enabled`), then ask whether to **(a) run one orchestrator tick now (recommended default)** or **(b) update specific settings**. Proceed with the Update Interview only when (b) is confirmed, and preserve the existing `projects` list by default (see Setup / Update Interview).
+  - **Install-vs-interview boundary**: installing the skills (`npx skills add ...`) must never start this interview on its own — installation ends after the skills and labels are in place. Only an explicit `orchestrator-loop` invocation (or an explicit user request to configure the orchestrator) starts the interview; if the user asks to configure the orchestrator during installation, complete the interview through the Decision Gate and write `orchestrator.json` before stopping.
 - `orchestrator-loop <interval>` (for example `orchestrator-loop 30m`):
   - If `orchestrator.json` does not exist, run the Setup Interview first.
   - Before starting the tick, check if a recurring schedule for `orchestrator-loop` in this workspace already exists in the host agent's scheduler. If none exists, create one that runs every `<interval>`. Then run one tick now.
@@ -51,7 +52,8 @@ Record the spike result in `.devloops-orchestrator/state.json` (`harness_spike`)
 Run 3–5 concise rounds (3–5 questions per round, recommended default for every question). Never write `orchestrator.json` or `.gitignore` until the user confirms at the Decision Gate. If an existing `orchestrator.json` has `version: 1`, propose migration first: show the planned v2 output of `bash skills/orchestrator-loop/orchestrator_schema.sh migrate orchestrator.json`, and after confirmation replace the file and validate it.
 
 1. **Projects, Paths & SSOT Discovery**:
-   - Ask the user for managed project names in free text (or changes to the existing `projects` list on update).
+   - **Reuse conversation context first**: before asking anything, check whether the user already provided managed project names or paths in the current conversation (for example during installation or an earlier exchange). If the list is already given, do not re-ask it — start at the next bullet with the provided names and only ask about genuinely missing entries.
+   - Ask the user for managed project names in free text (only when not already provided in the conversation). When updating an existing `orchestrator.json`, preserve the existing `projects` list by default: only ask what to add, remove, or modify — never re-prompt for the entire project list from scratch.
    - Actively locate each project's local path and remote repository using terminal search (e.g., `find` / common workspace directories) and `gh repo list` / `git remote -v`.
    - Present the discovered `{name, path, repo, forge}` entries and **confirm each path** with the user before proceeding.
    - Verify whether each target repo has `.devloops.yml` and devloops skills installed (flag any missing setup in the summary).
