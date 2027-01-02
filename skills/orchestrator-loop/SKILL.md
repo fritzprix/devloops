@@ -69,6 +69,7 @@ Run 3–5 concise rounds (3–5 questions per round, recommended default for eve
    - Record the chosen branch per project (`pm: true|false`, `ssot` mapping) in the planned `orchestrator.json`.
 2. **Harness Backend & Resource Budget**:
    - Share the **Harness Environment Spike** result and confirm `delegation.backend` (`auto` recommended, or explicit `subagent` / `cli` / `dry-run`) and `delegation.cli_cmd` if using CLI.
+   - Optionally capture per-role backends as `role:backend count` pairs (e.g. `worker:native 2, gatekeeper:agy 1, pm:agy 1` or `worker:selfhost 2, gatekeeper:agy 1, pm:agy 1`); this writes the optional `backends` / `roles` maps (see Schema below). When multiple roles share a backend, or a self-hosted backend is selected, confirm that backend's `max_concurrency` cap and `cli_cmd` (if `type: "cli"`).
    - Confirm global thread caps (`max_total_threads`, `max_total_workers`, `max_total_gatekeepers`, `max_total_pms`), per-project `min_workers` / `max_workers`, `gatekeeper` (`true`|`false`) and `pm` (`true`|`false`; default `false` for v1 migrations), default `interval` (e.g. `30m`), and `forge` service (`github` or `forgejo`).
 3. **Model Tiering & Scoring**:
    - Confirm `models` tiering: recommended defaults `orchestrator`/`pm`/`gatekeeper` = `high`, `worker` = `standard`; concrete model names or per-host tier mappings may be given instead.
@@ -92,6 +93,17 @@ Run 3–5 concise rounds (3–5 questions per round, recommended default for eve
   "delegation": {
     "backend": "auto",
     "cli_cmd": ""
+  },
+  "backends": {
+    "native": { "type": "subagent", "max_concurrency": 4 },
+    "agy": { "type": "cli", "cli_cmd": "agy --exec", "max_concurrency": 2 },
+    "selfhost": { "type": "cli", "cli_cmd": "opencode run", "max_concurrency": 2 }
+  },
+  "roles": {
+    "worker": { "backend": "selfhost", "model": "qwen3-coder", "max_concurrency": 2 },
+    "gatekeeper": { "backend": "agy", "model": "high", "max_concurrency": 1 },
+    "pm": { "backend": "agy", "model": "high" },
+    "orchestrator": { "backend": "native", "model": "high" }
   },
   "models": {
     "orchestrator": "high",
@@ -168,12 +180,14 @@ Run 3–5 concise rounds (3–5 questions per round, recommended default for eve
 ```
 
 - `models`: abstract tiers (`high` / `standard`) or concrete per-harness model names; mapped at dispatch time (see Model tiering rule above).
+- `backends` (optional): map of named harness backends. Each entry: `type` (`"subagent"` | `"cli"` | `"dry-run"`), optional `cli_cmd` (required and non-empty when `type == "cli"`), and optional `max_concurrency` (positive integer capping concurrent threads on that backend — enforce for self-hosted / rate-limited backends).
+- `roles` (optional): map of role (`worker` | `gatekeeper` | `pm` | `orchestrator`) to `{backend, model, max_concurrency}`. `backend` must reference a declared `backends` key (enforced when `backends` is present); `model` overrides `models.<role>` at dispatch time; `max_concurrency` is a positive integer capping concurrent threads for that role (fallback: `resources.max_total_<role>s`). Both maps are optional — when absent, behavior is identical to legacy configs (global `delegation.backend` + `models` + `resources.max_total_*`).
 - `events`: async coupled-loop configuration (`designs/v2.5/design.md` §6). `wake_callbacks` values are `"default"` (follow the active `delegation.backend` call convention) or a shell template string (e.g. `claude -p ... --cwd {project_path}`) used as a custom callback vector. The orchestrator resumes audit-paused projects on the next tick regardless of watcher availability; `human_unblocked` events (when `devloops-watch` is running) may wake the orchestrator earlier.
 - Per-project `ssot` maps non-standard SSOT locations; `subscriptions` narrows which events the project cares about per consumer.
 
 ### v1 → v2 Migration
 
-`bash skills/orchestrator-loop/orchestrator_schema.sh migrate <file>` reads a v1 (or partial) config and prints the completed v2 JSON to stdout (idempotent: a valid v2 file passes through unchanged). Applied defaults:
+`bash skills/orchestrator-loop/orchestrator_schema.sh migrate <file>` reads a v1 (or partial) config and prints the completed v2 JSON to stdout (idempotent: a valid v2 file passes through unchanged). If `backends` / `roles` are already present they are preserved verbatim — migration never injects defaults for them. Applied defaults:
 
 | Field | v1 → v2 default |
 | --- | --- |
@@ -218,6 +232,11 @@ If the SSOT is missing, the woken `pm-loop` applies its own runtime guardrails (
 
 ## Resource Allocation (deterministic order)
 
+When `roles` / `backends` are configured, every slot allocation for role `r` using backend `b = roles[r].backend` must satisfy three simultaneous caps:
+1. **Role cap**: `allocated[r] < roles[r].max_concurrency` (fallback: `resources.max_total_<role>s`).
+2. **Backend pool cap**: `allocated_by_backend[b] < backends[b].max_concurrency` (when set) — track per-backend totals across all roles and projects.
+3. **Global cap**: `total_allocated < resources.max_total_threads`.
+
 1. **① Pause & idle release first (save tokens)**:
    - Projects recorded in `state.json` `paused_by_audit` get `0` threads for **all** roles (`worker`, `gatekeeper`, `pm`) until the auto-resume condition fires (Auditor section).
    - Any project with `worker_backlog == 0` gets `0` workers; `gatekeeper_backlog == 0` (or `gatekeeper: false`) gets `0` gatekeepers; `pm_backlog == 0` (or `pm: false`) gets `0` PMs.
@@ -233,8 +252,8 @@ If the SSOT is missing, the woken `pm-loop` applies its own runtime guardrails (
    - **Pass 1 (`min_workers` floor)**: for each enabled, non-paused project with `worker_backlog > 0`, allocate `min(project.min_workers, project.max_workers, project.worker_backlog)` while global worker budget remains.
    - **Pass 2 (surplus by project score)**: distribute remaining worker slots one by one to the project with the highest remaining `(worker_backlog - allocated_workers)` weighted by `ProjectScore` — strictly: among projects with spare capacity, pick the highest `ProjectScore` (tie-break: largest remaining backlog, then order in `orchestrator.json`) and give it one slot; repeat. Respect `project.max_workers` and `project.worker_backlog` caps.
 5. **Dispatch**:
-   - For each project where `allocated > currently_running`, launch the delta of `worker-loop` / `gatekeeper-loop` / `pm-loop` single-tick runs in that project's `path` using the active backend (`subagent` or `cli`), applying the role's model tier (`models.worker` / `models.gatekeeper` / `models.pm`), and record each spawned session/PID in `.devloops-orchestrator/state.json`.
-   - In `dry-run` mode, skip spawning and include the exact dispatch plan (role, project, model tier) in Step 5's report.
+   - For each project where `allocated > currently_running`, launch the delta of `worker-loop` / `gatekeeper-loop` / `pm-loop` single-tick runs in that project's `path` using the role's configured backend — `roles[<role>].backend` → `backends[<b>]` (`type` / `cli_cmd`), falling back to the global `delegation.backend` when `roles`/`backends` are absent — applying the role's model (`roles[<role>].model`, fallback `models.worker` / `models.gatekeeper` / `models.pm`), and record each spawned session/PID together with its `role` and `backend` in `.devloops-orchestrator/state.json`.
+   - In `dry-run` mode, skip spawning and include the exact dispatch plan (role, project, backend, model tier) in Step 5's report.
 
 ## Project Auditor (Integrity & Anti-Cheating)
 
@@ -298,7 +317,7 @@ Execute Tier 1 heuristic scan (every tick when enabled); trigger Tier 2 deep aud
 
 ### 3. Allocate threads & release idle resources
 
-Follow the deterministic allocation order ①–④ above (pause/idle release → gatekeeper → PM → workers), apply model tiering at dispatch, and record every spawned session/PID in `.devloops-orchestrator/state.json`. In `dry-run` mode, skip spawning and include the exact dispatch plan in Step 5's report.
+Follow the deterministic allocation order ①–④ above (pause/idle release → gatekeeper → PM → workers), respect the 3-cap rule (role + backend pool + global) when `roles`/`backends` are configured, apply model tiering and the per-role backend at dispatch, and record every spawned session/PID with its `role` and `backend` in `.devloops-orchestrator/state.json`. In `dry-run` mode, skip spawning and include the exact dispatch plan in Step 5's report.
 
 ### 4. Postmortem analysis & improvement issue classification
 
@@ -343,7 +362,7 @@ When `postmortem.enabled` is `true`, inspect recent tick history and current for
         "ssot": "ok"
       },
       "threads": [
-        { "role": "worker", "id": "<session-id-or-pid>", "dispatched_at": "2026-01-01T00:00:00Z" }
+        { "role": "worker", "backend": "selfhost", "id": "<session-id-or-pid>", "dispatched_at": "2026-01-01T00:00:00Z" }
       ],
       "last_merged_shas": ["abc1234"],
       "last_audit_at": "2026-01-01T00:00:00Z"

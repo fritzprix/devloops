@@ -72,6 +72,43 @@ run_checks() {
     and ((.enabled? == null) or (.enabled | type == "boolean"))
   ))' 'every project needs name/path/repo strings and typed optional forge/min_workers/max_workers/gatekeeper/enabled'
 
+  # --- optional backends/roles maps (v2 extension; absent = legacy behavior) ---
+  check '(.backends? == null) or (.backends | type == "object")' 'backends must be an object when present'
+  check '(.backends == null) or (.backends | all(
+    (.type == "subagent" or .type == "cli" or .type == "dry-run")
+  ))' 'backends entries need type subagent|cli|dry-run'
+  check '(.backends == null) or (.backends | all(
+    (.cli_cmd? == null) or ((.cli_cmd | type) == "string" and (.cli_cmd | length > 0))
+  ))' 'backends cli_cmd must be a non-empty string when present'
+  check '(.backends == null) or (.backends | all(
+    (.type != "cli") or ((.cli_cmd | type) == "string" and (.cli_cmd | length > 0))
+  ))' 'backends entries with type cli need a non-empty cli_cmd'
+  check '(.backends == null) or (.backends | all(
+    (.max_concurrency? == null) or (
+      (.max_concurrency | type == "number")
+      and (.max_concurrency == (.max_concurrency | floor))
+      and (.max_concurrency > 0)
+    )
+  ))' 'backends max_concurrency must be a positive integer when present'
+  check '(.roles? == null) or (.roles | type == "object")' 'roles must be an object when present'
+  check '(.roles == null) or (.roles | all(type == "object"))' 'roles entries must be objects'
+  check '(.roles == null) or (.roles | all(
+    (.backend? == null) or (.backend | type == "string")
+  ))' 'roles backend must be a string when present'
+  check '(.roles == null) or (.roles | all(
+    (.model? == null) or (.model | type == "string")
+  ))' 'roles model must be a string when present'
+  check '(.roles == null) or (.roles | all(
+    (.max_concurrency? == null) or (
+      (.max_concurrency | type == "number")
+      and (.max_concurrency == (.max_concurrency | floor))
+      and (.max_concurrency > 0)
+    )
+  ))' 'roles max_concurrency must be a positive integer when present'
+  check '(.backends == null) or (.roles == null) or (
+    (([.roles[].backend] | map(select(. != null))) - (.backends | keys) | length) == 0
+  )' 'every roles.<r>.backend must reference a declared backends key when backends is present'
+
   # --- v2-only checks ---
   if [[ "$version" == "2" ]]; then
     check '(.models | type == "object")
