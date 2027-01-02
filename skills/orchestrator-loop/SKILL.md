@@ -57,6 +57,9 @@ Run 3–5 concise rounds (3–5 questions per round, recommended default for eve
    - Actively locate each project's local path and remote repository using terminal search (e.g., `find` / common workspace directories) and `gh repo list` / `git remote -v`.
    - Present the discovered `{name, path, repo, forge}` entries and **confirm each path** with the user before proceeding.
    - Verify whether each target repo has `.devloops.yml` and devloops skills installed (flag any missing setup in the summary).
+   - **Git-tracked skills collision check (pre-install guard)**: for each target project, run `git -C <path> ls-files .agents/skills/ skills-lock.json`. If any file under `.agents/skills/` (especially paths colliding with devloops-managed skills such as `forge`, `worker-loop`, `gatekeeper-loop`, `pm-loop`, `feature-interview`, `project-interview`, `orchestrator-loop`, `events`) or `skills-lock.json` is git-tracked, **never** run `npx skills add` blindly over tracked files. Report the tracked paths to the user and require an explicit choice before proceeding:
+     - **(A) Untrack & override** (recommended when migrating to devloops): `git rm -r --cached` the legacy tracked copies (or remove obsolete custom skill files), ensure `.agents/skills/` and `skills-lock.json` are in `.gitignore`, commit that cleanup (or open a migration PR), and only then install the devloops skills.
+     - **(B) Keep existing tracked skills**: do not run `npx skills add` on that repo (leave it out of devloops skill management, e.g. `enabled: false`).
    - **SSOT scan (design §4.3)**: for each project, check the SSOT files (`spec.md`, `milestone.md`, plus `REVIEW_RUBRIC.md` / `AGENTS.md` when present).
      - **Non-standard paths first**: if the documents exist under other paths/names (`docs/SPEC.md`, `MILESTONES.md`, `ROADMAP.md`, …), map them in the project entry as `"ssot": { "spec": "<path>", "milestone": "<path>" }` instead of creating new files.
      - **Actually missing → offer the 3 onboarding branches** (user picks per project):
@@ -75,6 +78,7 @@ Run 3–5 concise rounds (3–5 questions per round, recommended default for eve
    - Confirm `postmortem`: `enabled` (default `true`), `stuck_changes_threshold` (default `3`), `auto_create_project_issues` (default `true`, unlabeled), and `auto_create_devloops_issues` (default `false` — propose in report only unless opted in).
 5. **Decision Gate & Write**:
    - Show the full planned `orchestrator.json` (v2) and `.gitignore` updates.
+   - Include the chosen migration action from any Round 1 git-tracked collision check (untrack & override vs keep tracked skills) in the Decision Gate summary before executing any destructive/overwrite operation (`git rm --cached`, file deletion, or `npx skills add`).
    - After explicit user confirmation, write `orchestrator.json`, validate it (`orchestrator_schema.sh validate`), ensure `.gitignore` contains `.agents/skills/`, `skills-lock.json`, and `.devloops-orchestrator/`, run `ensure_labels` once from each newly onboarded project path (so the V2.5 lifecycle labels and `audit:blocker` exist), and report next steps (e.g., `orchestrator-loop 30m`).
 
 ## `orchestrator.json` Schema (`version: 2`)

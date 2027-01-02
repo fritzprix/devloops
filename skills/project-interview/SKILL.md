@@ -23,6 +23,7 @@ Unlike `feature-interview` (single-feature, forge-free SSOT under `docs/`), `pro
 - **Decision gate before any mutation**: never write or edit files, run `git init`, scaffold code, or call forge write operations (`ensure_labels`, `create_issue`, `label_add`) until the user explicitly confirms at step 3.
 - **Managed-file isolation (hard constraint)**: devloops ticks run `npx skills add fritzprix/devloops --skill '*' -y`, which rewrites `.agents/skills/` and `skills-lock.json`. Therefore:
   - `.agents/skills/` and `skills-lock.json` MUST be listed in `.gitignore` and NEVER git-tracked in target repositories.
+  - **Pre-install collision guard**: before any `npx skills add` in a target repository, run the silent-scan check `git ls-files .agents/skills/ skills-lock.json` (§1). If any devloops-managed skill path or `skills-lock.json` is git-tracked, never overwrite or delete tracked files blindly: report the tracked paths to the user and require an explicit choice before proceeding — **(A) untrack & override** (recommended when migrating to devloops: `git rm -r --cached` the legacy copies, ensure `.agents/skills/` and `skills-lock.json` are gitignored, commit the cleanup or open a migration PR, then install) or **(B) keep existing tracked skills** (skip devloops skill management for that repo) — and confirm the chosen action at the decision gate before executing it.
   - Project-specific artifacts (`AGENTS.md`, `REVIEW_RUBRIC.md`, `spec.md`, `milestone.md`, `.devloops.yml`, `.gitignore`) MUST live outside `.agents/` at the repository root and BE git-tracked.
 - **Use uppercase `AGENTS.md`**: agent harnesses on case-sensitive filesystems (Linux) auto-load `AGENTS.md`. Never create a duplicate `agents.md` alongside `AGENTS.md`.
 - **Safe forge mutations**:
@@ -42,6 +43,7 @@ Before asking any question, inspect the workspace:
 - Existing project artifacts at root: `spec.md` (also check `SPEC.md` / `docs/SPEC.md`), `milestone.md` (also check `MILESTONES.md`), `AGENTS.md`, `REVIEW_RUBRIC.md`, `.devloops.yml`, `.gitignore`, `README.md`.
 - Existing code, build manifests (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, ...), and CI workflows (`.github/workflows/`).
 - Forge availability: whether `origin` points to a supported forge and the forge CLI (`gh` + `jq` for GitHub) is authenticated.
+- Git-tracked skills collision: `git ls-files .agents/skills/ skills-lock.json` — if any devloops-managed skill path or `skills-lock.json` is git-tracked, flag it and apply the pre-install collision guard (Managed-file isolation rule above) before any `npx skills add`.
 
 Select the interview mode from the scan:
 
