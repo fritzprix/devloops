@@ -19,7 +19,7 @@ Multi-project resource manager and meta-loop for `devloops` (V2.5). Coordinates 
 - `orchestrator-loop stop`:
   - Cancel the recurring `orchestrator-loop` schedule for this workspace; do not abruptly kill an active edit mid-commit.
   - For any tracked persistent child sessions/processes recorded in `.devloops-orchestrator/state.json`, request graceful shutdown (see Step 3 below). Projects `paused_by_audit` stay paused — the pause lifts only through the human audit-unblock flow, never through `stop`.
-- **Schedule prompt rule**: when creating the recurring schedule, set its prompt to invoke the `orchestrator-loop` skill for one tick (read `SKILL.md` and follow every tick step in order). Do not paraphrase or omit tick steps in the scheduled prompt.
+- **Schedule prompt rule**: when creating the recurring schedule, set its prompt to invoke the `orchestrator-loop` skill for one tick (read `SKILL.md` and follow every tick step in order). Keep the scheduled prompt minimal — only the one-tick skill invocation in the target repository: never embed static environment notes, base/branch overrides, or config snapshots, because every tick must read `SKILL.md`, `.devloops.yml`, and live repository git state (e.g. `base` = current CWD branch) fresh from disk. Do not paraphrase or omit tick steps in the scheduled prompt.
 - If the host agent has no recurring scheduler tool, say so clearly and still run one tick now.
 
 ## Setup & Rules
