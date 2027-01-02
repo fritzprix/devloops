@@ -266,6 +266,79 @@ jq '.projects[0].min_workers = "lots"' "$V2_FIXTURE" >"$BAD_PROJECT"
 run_schema validate "$BAD_PROJECT"
 expect_fail "project with non-number min_workers rejected"
 
+# 13. valid v2 with backends + roles -> ok (optional fields may be omitted)
+BR="${TMP}/backends-roles.json"
+jq '.backends = {
+      native: { type: "subagent" },
+      agy: { type: "cli", cli_cmd: "agy --exec", max_concurrency: 2 }
+    } | .roles = {
+      worker: { backend: "native", model: "qwen3-coder", max_concurrency: 2 },
+      gatekeeper: { backend: "agy", model: "high", max_concurrency: 1 },
+      pm: { backend: "agy" },
+      orchestrator: { backend: "native" }
+    }' "$V2_FIXTURE" >"$BR"
+run_schema validate "$BR"
+expect_ok "v2 with backends+roles passes validate" '.ok == true and .version == 2'
+
+# 14. dangling roles.<r>.backend reference -> rejected
+DANGLING="${TMP}/dangling-backend.json"
+jq '.roles.worker.backend = "ghost"' "$BR" >"$DANGLING"
+run_schema validate "$DANGLING"
+expect_fail "dangling roles backend reference rejected"
+
+# 15. invalid backend type / roles entry not an object -> rejected
+BAD_TYPE="${TMP}/bad-backend-type.json"
+jq '.backends.native.type = "bogus"' "$BR" >"$BAD_TYPE"
+run_schema validate "$BAD_TYPE"
+expect_fail "unknown backend type rejected"
+ROLE_NOT_OBJ="${TMP}/role-not-object.json"
+jq '.roles.pm = 5' "$BR" >"$ROLE_NOT_OBJ"
+run_schema validate "$ROLE_NOT_OBJ"
+expect_fail "non-object roles entry rejected"
+
+# 16. cli backend without (or with empty) cli_cmd -> rejected
+NO_CLI="${TMP}/cli-no-cmd.json"
+jq 'del(.backends.agy.cli_cmd)' "$BR" >"$NO_CLI"
+run_schema validate "$NO_CLI"
+expect_fail "cli backend without cli_cmd rejected"
+EMPTY_CLI="${TMP}/cli-empty-cmd.json"
+jq '.backends.agy.cli_cmd = ""' "$BR" >"$EMPTY_CLI"
+run_schema validate "$EMPTY_CLI"
+expect_fail "cli backend with empty cli_cmd rejected"
+
+# 17. non-positive-integer max_concurrency -> rejected
+STR_MC="${TMP}/str-mc.json"
+jq '.backends.agy.max_concurrency = "2"' "$BR" >"$STR_MC"
+run_schema validate "$STR_MC"
+expect_fail "string max_concurrency rejected"
+ZERO_MC="${TMP}/zero-mc.json"
+jq '.backends.agy.max_concurrency = 0' "$BR" >"$ZERO_MC"
+run_schema validate "$ZERO_MC"
+expect_fail "zero max_concurrency rejected"
+FRAC_MC="${TMP}/frac-mc.json"
+jq '.backends.agy.max_concurrency = 2.5' "$BR" >"$FRAC_MC"
+run_schema validate "$FRAC_MC"
+expect_fail "fractional max_concurrency rejected"
+
+# 18. legacy v2 without backends/roles still validates (backward compatibility)
+run_schema validate "$V2_FIXTURE"
+expect_ok "legacy v2 without backends/roles still passes validate" '.ok == true'
+
+# 19. migrate preserves backends/roles and stays idempotent
+run_schema migrate "$BR"
+if [[ "$RC" -eq 0 ]]; then
+  printf '%s\n' "$OUT" >"${TMP}/backends-roles-migrated.json"
+  if jq -S . "$BR" | diff -q - <(jq -S . "${TMP}/backends-roles-migrated.json") >/dev/null; then
+    pass "migrate preserves backends/roles unchanged"
+  else
+    fail "migrate preserves backends/roles (output differs)"
+  fi
+  run_schema validate "${TMP}/backends-roles-migrated.json"
+  expect_ok "migrated backends/roles config validates" '.ok == true and .version == 2'
+else
+  fail "migrate backends/roles config (rc=$RC err=$ERR)"
+fi
+
 if [[ "$failures" -gt 0 ]]; then
   printf '%d test(s) failed\n' "$failures" >&2
   exit 1
