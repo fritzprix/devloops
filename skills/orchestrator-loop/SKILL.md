@@ -49,7 +49,7 @@ Record the spike result in `.devloops-orchestrator/state.json` (`harness_spike`)
 
 ## Setup / Update Interview
 
-Run 3–5 concise rounds (3–5 questions per round, recommended default for every question). Never write `orchestrator.json` or `.gitignore` until the user confirms at the Decision Gate. If an existing `orchestrator.json` has `version: 1`, propose migration first: show the planned v2 output of `bash skills/orchestrator-loop/orchestrator_schema.sh migrate orchestrator.json`, and after confirmation replace the file and validate it.
+Run 3–5 concise rounds (3–5 questions per round, recommended default for every question). Never write `orchestrator.json` or `.gitignore` until the user confirms at the Decision Gate. **Hard stop on timeout / no response**: if an interview question times out or receives no user reply, stop and wait — never proceed with recommended defaults, never write `orchestrator.json`, never create schedules, and never dispatch children without explicit confirmation. If an existing `orchestrator.json` has `version: 1`, propose migration first: show the planned v2 output of `bash skills/orchestrator-loop/orchestrator_schema.sh migrate orchestrator.json`, and after confirmation replace the file and validate it.
 
 1. **Projects, Paths & SSOT Discovery**:
    - **Reuse conversation context first**: before asking anything, check whether the user already provided managed project names or paths in the current conversation (for example during installation or an earlier exchange). If the list is already given, do not re-ask it — start at the next bullet with the provided names and only ask about genuinely missing entries.
@@ -79,6 +79,7 @@ Run 3–5 concise rounds (3–5 questions per round, recommended default for eve
 5. **Decision Gate & Write**:
    - Show the full planned `orchestrator.json` (v2) and `.gitignore` updates.
    - Include the chosen migration action from any Round 1 git-tracked collision check (untrack & override vs keep tracked skills) in the Decision Gate summary before executing any destructive/overwrite operation (`git rm --cached`, file deletion, or `npx skills add`).
+   - **Hard stop on timeout / no response**: if the Decision Gate or any of its questions times out or receives no explicit user reply, stop and wait — never auto-proceed with defaults, never write `orchestrator.json`, never create schedules, and never dispatch children.
    - After explicit user confirmation, write `orchestrator.json`, validate it (`orchestrator_schema.sh validate`), ensure `.gitignore` contains `.agents/skills/`, `skills-lock.json`, and `.devloops-orchestrator/`, run `ensure_labels` once from each newly onboarded project path (so the V2.5 lifecycle labels and `audit:blocker` exist), and report next steps (e.g., `orchestrator-loop 30m`).
 
 ## `orchestrator.json` Schema (`version: 2`)
@@ -211,10 +212,10 @@ A `pm: true` project counts `pm_backlog > 0` (wakes at most `1` `pm-loop`, max o
 
 1. Open issues labeled `request-followup` exist (excluding `blocked:human`).
 2. `mode: low` in the project's `.devloops.yml` and an issue labeled `draft` or `pm:done` has both a valid `validated` and a valid `accepted` marker matching the current body hash (parse with the forge helper `issue_review` / `issue_body_hash`).
-3. Backlog depletion: actionable count (open `approved` + in-flight `draft`/`pm:done`) is below the project's `pm_min_backlog` (read from the project's `.devloops.yml`, default `2`).
-4. Milestone completion or scheduled PM cadence: every issue open at the previous tick snapshot is now closed/merged (compare with `state.json`), or the per-project PM maintenance cadence recorded in `state.json` is due.
+3. Backlog depletion (**fires only when `ssot == "ok"`**): actionable count (open `approved` + in-flight `draft`/`pm:done`) is below the project's `pm_min_backlog` (read from the project's `.devloops.yml`, default `2`).
+4. Milestone completion or scheduled PM cadence (**fires only when `ssot == "ok"`**): every issue open at the previous tick snapshot is now closed/merged (compare with `state.json`), or the per-project PM maintenance cadence recorded in `state.json` is due.
 
-If the SSOT is missing, the woken `pm-loop` applies its own runtime guardrails (report + wait, no fabricated specs) — the orchestrator does not pre-judge this beyond reporting the SSOT state.
+Conditions 1–2 may fire regardless of SSOT state (they react to issues that already exist). Conditions 3–4 are sprint-planning / backlog-maintenance wakes and fire **only for projects whose resolved SSOT state is `ok`** (scanned 0-token in Step 1): a project with `ssot == "missing"` or `"spec-only"` must not trigger them — a PM woken without SSOT only exits on its own guardrails (report + wait, no fabricated specs), wasting a High-tier slot and starving SSOT-complete projects when `max_total_pms` is smaller than the project count. The SSOT state is still reported per project each tick.
 
 ## Resource Allocation (deterministic order)
 
@@ -228,7 +229,8 @@ If the SSOT is missing, the woken `pm-loop` applies its own runtime guardrails (
 2. **② Gatekeeper allocation** (up to `max_total_gatekeepers`, max `1` per project):
    - Allocate `1` gatekeeper to enabled, non-paused projects with `gatekeeper: true` and `gatekeeper_backlog > 0`, ordered by descending `gatekeeper_backlog` (tie-break: order in `orchestrator.json`).
 3. **③ PM allocation** (up to `max_total_pms`, max `1` per project):
-   - Allocate `1` PM to enabled, non-paused projects with `pm: true` and `pm_backlog > 0`, ordered by descending number of triggering conditions (tie-break: order in `orchestrator.json`).
+   - Allocate `1` PM to enabled, non-paused projects with `pm: true` and `pm_backlog > 0`, prioritizing projects with `ssot == "ok"`. Within each group order by descending number of triggering conditions, then break ties by **LRU `last_pm_at`** (oldest first; a project that never ran a PM sorts first) recorded in `.devloops-orchestrator/state.json` — never by the static `orchestrator.json` array order, so no eligible project is starved when `max_total_pms` is smaller than the project count.
+   - When dispatching a PM, set that project's `last_pm_at` in `state.json` to the dispatch timestamp.
 4. **④ Worker allocation** (up to `min(max_total_workers, max_total_threads - allocated_gatekeepers - allocated_pms)`):
    - **Pass 1 (`min_workers` floor)**: for each enabled, non-paused project with `worker_backlog > 0`, allocate `min(project.min_workers, project.max_workers, project.worker_backlog)` while global worker budget remains.
    - **Pass 2 (surplus by project score)**: distribute remaining worker slots one by one to the project with the highest remaining `(worker_backlog - allocated_workers)` weighted by `ProjectScore` — strictly: among projects with spare capacity, pick the highest `ProjectScore` (tie-break: largest remaining backlog, then order in `orchestrator.json`) and give it one slot; repeat. Respect `project.max_workers` and `project.worker_backlog` caps.
@@ -319,7 +321,7 @@ When `postmortem.enabled` is `true`, inspect recent tick history and current for
 
 ### 5. Persist runtime state & report to user
 
-- Update `.devloops-orchestrator/state.json` with the current timestamp, per-project metrics snapshot (backlog counts, `ProjectScore`, SSOT state), active thread registry, per-project `last_merged_shas` / `last_audit_at`, `paused_by_audit` entries, and reported postmortem fingerprints.
+- Update `.devloops-orchestrator/state.json` with the current timestamp, per-project metrics snapshot (backlog counts, `ProjectScore`, SSOT state), active thread registry, per-project `last_merged_shas` / `last_audit_at` / `last_pm_at` (set when a PM thread was dispatched), `paused_by_audit` entries, and reported postmortem fingerprints.
 - Output a concise report to the user containing:
   1. **Resource Allocation**: backend (`subagent` | `cli` | `dry-run`), model tier map, global thread usage (`used / max_total_threads`), per-project allocated workers / gatekeepers / PMs (with the PM trigger conditions that fired), and any idle threads released.
   2. **Project Portfolio Status**: table per project — actionable `approved` backlog, `ProjectScore`, open PRs (unreviewed / `changes` / `approved`), `blocked:human` count, SSOT state, recent merged cadence.
@@ -346,7 +348,8 @@ When `postmortem.enabled` is `true`, inspect recent tick history and current for
         { "role": "worker", "id": "<session-id-or-pid>", "dispatched_at": "2026-01-01T00:00:00Z" }
       ],
       "last_merged_shas": ["abc1234"],
-      "last_audit_at": "2026-01-01T00:00:00Z"
+      "last_audit_at": "2026-01-01T00:00:00Z",
+      "last_pm_at": "2026-01-01T00:00:00Z"
     }
   },
   "paused_by_audit": {
